@@ -19,11 +19,11 @@
   <main id="home" class="screen"></main>
   <main id="lobby" class="screen"></main>
   <div id="hud">
-    <section id="market" aria-label="貨價"></section>
     <section id="players" aria-label="玩家"></section>
     <section id="action" aria-live="polite" aria-label="目前的選擇"></section>
   </div>
   <aside id="side" aria-label="紀錄和聊天">
+    <button id="side-x" class="x" type="button" aria-label="關閉">✕</button>
     <div id="log" role="log"></div>
     <div id="quick"></div>
     <form id="chat" autocomplete="off">
@@ -35,7 +35,7 @@
   <div id="card" aria-live="assertive"></div>
   <div id="toasts" role="status"></div>
   <div id="lost" hidden></div>
-  <dialog id="dialog"></dialog>
+  <dialog id="dialog" tabindex="-1"></dialog>
   <noscript>這個遊戲需要開啟 JavaScript。</noscript>
   <script src="vendor/peerjs.min.js"></script>
   <script type="module" src="js/main.js"></script>

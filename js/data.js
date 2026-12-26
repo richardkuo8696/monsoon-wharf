@@ -73,12 +73,8 @@ export const TOKENS = {
 };
 export const COLORS = ['#d8432f', '#2f7fd0', '#e0a100', '#2f9e5b', '#8d4fc0', '#e0699b'];
 
-export const MODES = {
-  kid: { name: '小船長', desc: '不識字也能玩', settings: { rounds: 3, startCash: 24, timer: 0, odds: false, invest: false, kid: true } },
-  quick: { name: '快速', desc: '', settings: { rounds: 4, startCash: 24, timer: 60, odds: true } },
-  classic: { name: '標準', desc: '5 個航季，大約 30 分鐘', settings: { rounds: 5, startCash: 24, timer: 60, odds: true } },
-  long: { name: '長途', desc: '7 季・進階規則', settings: { rounds: 7, startCash: 24, timer: 90, odds: true } },
-};
+/** 只有一種玩法。這些是預設值，房主在集合處的齒輪裡可以調整 */
+export const RULES = { rounds: 4, startCash: 24, timer: 0, odds: true, pirates: true, invest: true };
 
 /* ---------- 投資玩法 ---------- */
 
@@ -101,7 +97,7 @@ export const VENTURE_MAX = 3;
 export const GOALS = {
   collector: { name: '百貨商人', desc: '六支股票都至少有 1 張', reward: 8 },
   monopoly: { name: '囤貨高手', desc: '同一支股票有 5 張', reward: 6 },
-  landlord: { name: '河岸地主', desc: '擁有 2 間產業', reward: 8 },
+  landlord: { name: '河岸地主', desc: '開 2 家店', reward: 8 },
   fleet: { name: '三船在手', desc: '同一季在 3 艘進港的船上領工錢', reward: 10 },
   bold: { name: '夜潮英雄', desc: '成功闖過夜潮', reward: 8 },
   longshot: { name: '慧眼識船', desc: '合股拿到 2 倍以上的回報', reward: 10 },
@@ -111,20 +107,11 @@ export const GOALS = {
   insider: { name: '船訊靈通', desc: '在奎阿坡猜中最先進港的船', reward: 6 },
 };
 
-Object.assign(MODES.classic.settings, { invest: true });
-Object.assign(MODES.long.settings, { invest: true });
-Object.assign(MODES.quick.settings, { invest: false });
-MODES.quick.name = '標準';
-MODES.quick.desc = '4 季・約 20 分';
-MODES.classic.name = '進階';
-MODES.classic.desc = '5 季・合股、產業、委託';
-
 /* ---------- 海盜 ---------- */
 
 // 每次漲潮前，海盜船停在海灣裡看得見的位置，守住兩格。船停在那兩格就會被攔下。
 export const PIRATE = { from: 8, to: 13, reach: 2, toll: [2, 3, 5], loot: [5, 7, 11], share: 2, fine: [2, 3, 5], push: 3, drift: 1, need: 5 };
 export const PIRATE_NOTE = '1574 年，海盜林鳳率領約六十多艘船攻打馬尼拉，燒了教堂後退走。十八、十九世紀，海上劫掠仍讓菲律賓沿海的商船和村鎮提心吊膽。';
-for (const m of Object.values(MODES)) m.settings.pirates = true;
 
 /* ---------- 牌面上的短說明 ---------- */
 
@@ -137,5 +124,5 @@ brief(FOODS, { salabat: '一艘船 +2 格', taho: '多做一件事', pancit: '�
 brief(GOODS, { abaca: '跌得少', sugar: '普通', tobacco: '股息 2', coffee: '漲得多・沒股息', silk: '大漲大跌', indigo: '普通' });
 /** 岸上工作押的是哪一邊 */
 export const BETS = { farola: '押成功', aduana: '押成功', quiapo: '押成功', cavite: '押失敗', corregidor: '押失敗', cover: '押失敗', cove: '押失敗' };
-/** 只在進階玩法開放的地方 */
+/** 關掉投資時不開放的地方 */
 export const EXTRA_POSTS = ['corregidor', 'divisoria'];

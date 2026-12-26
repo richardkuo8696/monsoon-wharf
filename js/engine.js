@@ -5,8 +5,6 @@ import {
   STAKES, LOAN, NIGHT, VENTURES, VENTURE_MAX, GOALS, PIRATE, LOT, EXTRA_POSTS,
 } from './data.js';
 
-import { newKidGame, kidAct, kidActor } from './kid.js';
-
 export class RuleError extends Error {}
 const need = (ok, msg) => { if (!ok) throw new RuleError(msg); };
 const has = (o, k) => typeof k === 'string' && Object.hasOwn(o, k);
@@ -27,7 +25,6 @@ export const playerOf = (s, id) => s.players.find((p) => p.id === id);
 export const shipOf = (s, key) => s.ships.find((x) => x.key === key);
 export const phase = (s) => s.phase;
 export function actor(s) {
-  if (s.kid) return kidActor(s);
   if (s.phase === 'bid') return s.bid.queue[0];
   if (s.phase === 'weather') return s.first;
   if (s.phase === 'act') return s.queue[0];
@@ -127,7 +124,6 @@ export const ranking = (s) => s.players.map((p) => score(s, p.id)).sort((a, b) =
 /* ---------- 開局 ---------- */
 
 export function newGame({ players, settings }, rng = Math.random) {
-  if (settings.kid) return newKidGame({ players, settings });
   const goods = Object.keys(GOODS);
   const s = {
     settings, round: 0, tide: 0, phase: 'bid', weather: null, forecasts: [], ships: [], posts: {}, queue: [], helm: [], bid: null,
@@ -187,7 +183,6 @@ function startRound(s, rng) {
 /* ---------- 動作 ---------- */
 
 export function act(s, id, a, rng = Math.random) {
-  if (s.kid) return kidAct(s, id, a, rng, (msg) => need(false, msg));
   const ev = step(s, id, a, rng);
   // 達成商會委託就立刻領獎金，插在換人之前
   const extra = [];

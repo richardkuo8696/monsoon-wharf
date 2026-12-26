@@ -1,7 +1,7 @@
 // 房間：只在房主（或單機）那一端執行，是唯一的裁判。
 // 所有人（包含房主自己）都透過 handle(cid, msg) 送出請求，這裡驗證後再把結果廣播出去。
 
-import { MODES, TOKENS, COLORS, MAX_PLAYERS } from './data.js';
+import { RULES, TOKENS, COLORS, MAX_PLAYERS } from './data.js';
 import { newGame, act, actor, RuleError } from './engine.js';
 import { decide } from './bot.js';
 import { eventsMs } from './timing.js';
@@ -13,7 +13,7 @@ const BOT_NAMES = ['麗莎阿姨', '船長老荷西', '阿敏記帳員', '挑夫
 export const cleanText = (v, max) => (typeof v === 'string' ? [...v.replace(/[\u0000-\u001f\u007f\u200b-\u200f\u202a-\u202e]/g, ' ').trim()].slice(0, max).join('') : '');
 const clampInt = (v, lo, hi, fallback) => (Number.isFinite(v) ? Math.min(hi, Math.max(lo, Math.round(v))) : fallback);
 
-export function cleanSettings(raw, base) {
+export function cleanSettings(raw, base = RULES) {
   const r = raw && typeof raw === 'object' ? raw : {};
   return {
     rounds: clampInt(r.rounds, 2, 10, base.rounds),
@@ -21,7 +21,6 @@ export function cleanSettings(raw, base) {
     timer: [0, 30, 60, 90].includes(r.timer) ? r.timer : base.timer,
     odds: typeof r.odds === 'boolean' ? r.odds : base.odds,
     pirates: typeof r.pirates === 'boolean' ? r.pirates : base.pirates,
-    ...(base.kid ? { kid: true } : {}),
     invest: typeof r.invest === 'boolean' ? r.invest : base.invest,
   };
 }
@@ -33,8 +32,7 @@ export class Room {
     this.members = [];
     this.seats = [];
     this.nextSeat = 1;
-    this.mode = 'kid';
-    this.settings = structuredClone(MODES.kid.settings);
+    this.settings = { ...RULES };
     this.game = null;
     this.seq = 0;
     this.chat = [];
@@ -46,12 +44,14 @@ export class Room {
   /* ---------- 存檔與接手 ---------- */
 
   dump() {
-    const { code, host, members, seats, nextSeat, mode, settings, game, seq, chat } = this;
-    return { code, host, members, seats, nextSeat, mode, settings, game, seq, chat };
+    const { code, host, members, seats, nextSeat, settings, game, seq, chat } = this;
+    return { code, host, members, seats, nextSeat, settings, game, seq, chat };
   }
 
   restore(data) {
-    for (const k of ['members', 'seats', 'nextSeat', 'mode', 'settings', 'game', 'seq', 'chat']) this[k] = structuredClone(data[k]);
+    for (const k of ['members', 'seats', 'nextSeat', 'settings', 'game', 'seq', 'chat']) this[k] = structuredClone(data[k]);
+    this.settings = cleanSettings(this.settings);
+    if (this.game?.kid) this.game = null; // 舊版「小船長」的棋局，規則已經合併
     const now = Date.now();
     this.members.forEach((m) => { m.online = m.cid === this.host; m.offlineAt = now; m.mic = false; });
     this.schedule(0);
@@ -69,7 +69,6 @@ export class Room {
     return {
       code: this.code,
       host: this.host,
-      mode: this.mode,
       settings: this.settings,
       nextSeat: this.nextSeat,
       seats: this.seats,
@@ -261,11 +260,9 @@ const HANDLERS = {
     this.pushRoom();
   },
 
-  mode(cid, { mode, settings }) {
+  rules(cid, { settings }) {
     need(cid === this.host && !this.game, '只有房主能改規則');
-    need(Object.hasOwn(MODES, mode), '沒有這個玩法');
-    this.mode = mode;
-    this.settings = cleanSettings(settings, MODES[mode].settings);
+    this.settings = cleanSettings(settings, this.settings);
     this.pushRoom();
   },
 
@@ -282,7 +279,7 @@ const HANDLERS = {
     this.pushGame([{ t: 'start' }, { t: 'round', round: 1 }]);
   },
 
-  /** 小船長：不回集合處，直接再玩一局 */
+  /** 不回集合處，直接再玩一局 */
   again(cid) {
     need(cid === this.host && this.game?.over, '這一局還沒結束');
     this.game = null;

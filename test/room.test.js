@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { decide } from '../js/bot.js';
 import { Room, cleanText, cleanSettings } from '../js/room.js';
-import { MODES } from '../js/data.js';
 import { actor } from '../js/engine.js';
 
 function setup() {
@@ -19,7 +19,7 @@ test('加入、選標記、開始', () => {
   room.handle('g', { t: 'start' });
   room.handle('g', { t: 'addbot' });
   room.handle('g', { t: 'unseat', id: 's1' });
-  room.handle('g', { t: 'mode', mode: 'quick' });
+  room.handle('g', { t: 'rules', settings: { rounds: 3 } });
   assert.equal(errors().length, 4);
   assert.equal(room.game, null);
   room.handle('h', { t: 'addbot' });
@@ -30,7 +30,7 @@ test('加入、選標記、開始', () => {
 
 test('只能操作自己的角色', () => {
   const { room, errors } = setup();
-  room.handle('h', { t: 'mode', mode: 'quick' });
+  room.handle('h', { t: 'rules', settings: { rounds: 3 } });
   room.handle('h', { t: 'start' });
   const id = actor(room.game);
   const owner = room.seats.find((s) => s.id === id).owner;
@@ -85,25 +85,37 @@ test('文字和設定會被清理', () => {
   assert.equal(cleanText('  a\u202eb\n', 10), 'a b');
   assert.equal(cleanText({}, 5), '');
   assert.equal([...cleanText('😀'.repeat(20), 10)].length, 10);
-  const s = cleanSettings({ startCash: 1e9, rounds: -3, timer: 7, odds: 'yes' }, MODES.classic.settings);
-  assert.deepEqual(s, { rounds: 2, startCash: 60, timer: 60, odds: true, pirates: true, invest: true });
+  const s = cleanSettings({ startCash: 1e9, rounds: -3, timer: 7, odds: 'yes' });
+  assert.deepEqual(s, { rounds: 2, startCash: 60, timer: 0, odds: true, pirates: true, invest: true });
 });
 
-test('預設是小船長，結束後房主可以一鍵再玩', () => {
+test('舊版小船長的存檔不會卡住', () => {
+  const { room } = setup();
+  const data = room.dump();
+  Object.assign(data, { game: { kid: true }, settings: { kid: true, rounds: 3 } });
+  const next = new Room({ code: 'ABCDE', host: 'h', emit() {}, save() {} });
+  next.restore(data);
+  assert.equal(next.game, null);
+  assert.equal(next.settings.kid, undefined);
+  assert.equal(next.settings.invest, true);
+  room.close();
+  next.close();
+});
+
+test('結束後房主可以一鍵再玩', () => {
   const { room, errors } = setup();
+  room.handle('h', { t: 'rules', settings: { rounds: 2 } });
   room.handle('h', { t: 'start' });
-  assert.equal(room.game.kid, true);
   room.handle('h', { t: 'again' });
   assert.equal(errors().length, 1);
-  for (let i = 0; i < 200 && !room.game.over; i++) {
+  for (let i = 0; i < 500 && !room.game.over; i++) {
     const id = actor(room.game);
-    room.handle(room.seats.find((s) => s.id === id).owner, { t: 'act', seat: id, action: { type: { pick: 'pick', roll: 'roll', boo: 'boo' }[room.game.phase], ship: 'casco' } });
+    room.handle(room.seats.find((s) => s.id === id).owner, { t: 'act', seat: id, action: decide(room.game, id) });
   }
   assert.ok(room.game.over);
   room.handle('g', { t: 'again' });
   assert.ok(room.game.over);
   room.handle('h', { t: 'again' });
   assert.equal(room.game.over, null);
-  assert.equal(room.game.round, 1);
   room.close();
 });

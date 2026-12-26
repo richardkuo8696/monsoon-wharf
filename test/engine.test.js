@@ -2,14 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { newGame, act, actor, advance, chance, oddsOf, dareChance, ranking, score, titleOf, issued, playerOf, shipOf, RuleError } from '../js/engine.js';
 import { decide, advise } from '../js/bot.js';
-import { MODES, GOODS, SUPPLY, PRICE, GOAL, BAR, SHIPS } from '../js/data.js';
+import { RULES, GOODS, SUPPLY, PRICE, GOAL, BAR, SHIPS } from '../js/data.js';
 import { eventsMs } from '../js/timing.js';
 import { describe } from '../js/log.js';
 
 const div = (s, id) => { const g = shipOf(s, 'steamer').good; return playerOf(s, id).shares[g] * GOODS[g].div; };
 function seeded(n) { return () => { n = (n * 1664525 + 1013904223) % 4294967296; return n / 4294967296; }; }
 const players = (n) => Array.from({ length: n }, (_, i) => ({ id: `p${i}`, name: `玩家${i}`, color: '#000', token: 'mango' }));
-const game = (n = 3, seed = 1, settings = MODES.classic.settings) => newGame({ players: players(n), settings }, seeded(seed));
+const game = (n = 3, seed = 1, settings = RULES) => newGame({ players: players(n), settings }, seeded(seed));
 function toAct(s, weather = 'harvest') {
   s.settings = { ...s.settings, pirates: false };
   s.forecasts[0] = weather;
@@ -23,7 +23,7 @@ const idle = (s, rng) => { const all = []; const t = s.tide; const r = s.round; 
 test('電腦能把各種人數的整局玩完，帳目合理', () => {
   for (const n of [2, 3, 4, 5, 6]) for (let seed = 1; seed <= 4; seed++) {
     const rng = seeded(seed * 97 + n);
-    const s = newGame({ players: players(n), settings: seed % 2 ? MODES.quick.settings : MODES.classic.settings }, rng);
+    const s = newGame({ players: players(n), settings: seed % 2 ? { ...RULES, invest: false } : RULES }, rng);
     let steps = 0;
     while (!s.over) {
       const id = actor(s);
@@ -146,7 +146,7 @@ test('點心：炒麵免費、豆花多做一件事、薑茶加速，吃過要�
 });
 
 test('股票買賣與結算', () => {
-  const s = toAct(game(2, 3, { ...MODES.quick.settings, rounds: 2 }));
+  const s = toAct(game(2, 3, { ...{ ...RULES, invest: false }, rounds: 2 }));
   const id = actor(s);
   const p = playerOf(s, id);
   p.cash = 30;
@@ -243,7 +243,7 @@ test('夜潮：下錨拿小錢，闖過了照樣進港，失敗賠錢又跌價',
 });
 
 test('標準玩法沒有合股和產業', () => {
-  const s = toAct(game(3, 2, MODES.quick.settings));
+  const s = toAct(game(3, 2, { ...RULES, invest: false }));
   for (const a of [{ type: 'venture', venture: 'inn' }, { type: 'stake', ship: 'paraw', amount: 4 }]) assert.throws(() => act(s, actor(s), a), RuleError);
 });
 
@@ -301,12 +301,12 @@ test('股票：一次最多三張，進港發股息，留下走勢', () => {
 
 test('軍師建議永遠是合法動作', () => {
   const rng = seeded(5);
-  const s = newGame({ players: players(3), settings: MODES.classic.settings }, rng);
+  const s = newGame({ players: players(3), settings: RULES }, rng);
   for (let k = 0; k < 60 && !s.over; k++) { const id = actor(s); act(s, id, advise(s, id).action, rng); }
 });
 
 test('拖船、保險、海盜灣和股票抵押', () => {
-  const s = newGame({ players: players(2), settings: MODES.quick.settings }, seeded(4));
+  const s = newGame({ players: players(2), settings: { ...RULES, invest: false } }, seeded(4));
   assert.ok(!Object.hasOwn(s.posts, 'corregidor'));
   toAct(s);
   assert.equal(s.pirate, null); // 第一次漲潮沒有海盜
@@ -331,19 +331,4 @@ test('拖船、保險、海盜灣和股票抵押', () => {
   const ev = [];
   while (s.round === 1) { s.ships.forEach((x) => { if (x.rank === null) x.pos = 0; }); ev.push(...act(s, actor(s), s.phase === 'helm' ? { type: 'keep' } : s.phase === 'raid' ? { type: 'toll' } : { type: 'odd' }, () => 0)); if (ev.length > 400) break; }
   assert.equal(ev.find((e) => e.why === 'cover').amount, 7);
-});
-
-test('小船長：選船、擲骰、嚇海盜，每趟大家都有金幣', () => {
-  for (const n of [2, 3, 6]) for (let seed = 1; seed <= 5; seed++) {
-    const rng = seeded(seed);
-    const s = newGame({ players: players(n), settings: MODES.kid.settings }, rng);
-    const all = [];
-    assert.throws(() => act(s, actor(s), { type: 'roll' }, rng), RuleError);
-    assert.throws(() => act(s, actor(s), { type: 'pick', ship: '__proto__' }, rng), RuleError);
-    let k = 0;
-    while (!s.over) { all.push(...act(s, actor(s), decide(s, actor(s), rng), rng)); assert.ok(++k < 200); }
-    assert.ok(all.some((e) => e.t === 'scared'));
-    assert.ok(s.players.every((p) => p.cash >= 3));
-    assert.ok(s.over.winners.length > 0);
-  }
 });

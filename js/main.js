@@ -1,24 +1,19 @@
 // 進入點：把連線（Session）、語音（Voice）、海灣（HarborScene）和介面接在一起。
 
 import {
-  GOODS, SHIPS, SHIP_KEYS, ROLES, POSTS, WEATHER, FOODS, TOKENS, MODES, MAX_PLAYERS, GOAL, BAR, TIDES, ODD_PAY, RANK_BONUS, SUPPLY, MAJORITY,
-  STAKES, LOAN, NIGHT, VENTURES, GOALS, PIRATE, PIRATE_NOTE, BETS, LOT,
+  GOODS, SHIPS, ROLES, POSTS, WEATHER, FOODS, TOKENS, MAX_PLAYERS, BAR, RANK_BONUS, SUPPLY, MAJORITY, LOAN, NIGHT, VENTURES, PIRATE_NOTE, LOT,
 } from './data.js';
-import {
-  actor, phase, playerOf, shipOf, seatCost, postCost, postOpen, quiapoPay, left, chance, advance, ranking, score, majority,
-  oddsOf, raidStakes, dareChance, fightChance, canVenture, ventureCost, ownerOf, titleOf,
-} from './engine.js';
+import { actor, playerOf, shipOf, quiapoPay, chance, ranking, score, majority, titleOf } from './engine.js';
 import { Session, lastSession, cleanCode } from './session.js';
 import { Voice } from './voice.js';
 import { HarborScene } from './scene.js';
-import { TOKEN_ART, FOOD_ART } from './art.js';
+import { TOKEN_ART, FOOD_ART, ART } from './art.js';
 import { eventMs } from './timing.js';
 import { describe } from './log.js';
 import { h, fill, icon, money, spark } from './dom.js';
-import { advise } from './bot.js';
-import { KID_ART } from './art.js';
-import { KID_SHIPS } from './kid.js';
-import { kidPlayers, kidPanel, kidResult, say, hush } from './kid-ui.js';
+import { decide } from './bot.js';
+import { view, picture } from './steps.js';
+import { say, hush } from './say.js';
 import { sfx, isMuted, setMuted, isMusicOn, setMusic, playMusic } from './audio.js';
 
 const $ = (id) => document.getElementById(id);
@@ -31,13 +26,7 @@ let voice = null;
 let shown = null; // 目前畫面上的遊戲狀態（動畫播完才會追上最新狀態）
 let queue = [];
 let playing = false;
-let tab = 'ship'; // 行動面板目前的分頁
-let picking = null; // 還要再選一樣東西的動作，例如猜哪艘船
-let pickedShip = null; // 手機上選中的船
-let adult = false; // 首頁顯示大人的選單
-let lot = 1; // 股市一次買賣幾張
-let advice = null; // 軍師建議
-let peek = false; // 沒輪到自己時也打開面板看船況
+let steps = [{ at: 'main' }]; // 輪到自己時走到哪一步，最後一個是現在這步
 let unread = 0;
 let deadline = 0;
 let busy = false;
@@ -84,7 +73,7 @@ function dialog(content, { wide = false, onclose } = {}) {
   d.onclose = () => { if (d.open) return; // 關掉後馬上又開了新視窗
     d.replaceChildren(); d.dataset.kind = ''; onclose?.(); };
   fill(d, h('button', { type: 'button', class: 'x', 'aria-label': '關閉', onclick: () => d.close() }, icon('close')), content);
-  if (!d.open) d.showModal();
+  if (!d.open) { d.showModal(); d.focus(); }
   return d;
 }
 const closeDialog = () => { if ($('dialog').open) $('dialog').close(); };
@@ -95,27 +84,17 @@ const isCompact = () => innerWidth <= 700 || innerHeight <= 500;
 let compact = isCompact();
 
 function layout() {
-  const kid = document.body.dataset.screen === 'game' && !!shown?.kid;
-  document.body.classList.toggle('kid', kid);
   const w = innerWidth;
-  const was = compact;
+  const side = w > innerHeight;
   compact = isCompact();
   document.body.classList.toggle('compact', compact);
-  document.body.classList.toggle('wide', compact && w > innerHeight);
+  document.body.classList.toggle('wide', compact && side);
   if (!scene) return;
-  scene.follow = compact;
-  if (was !== compact && session?.game && shown) renderAll();
-  const at = document.body.dataset.screen;
-  if (at !== 'game') scene.setInsets(w > 900 ? { left: w * 0.4, right: 0, top: 0, bottom: 0 } : { left: 0, right: 0, top: 0, bottom: innerHeight * 0.55 });
-  else if (kid) {
-    scene.follow = true;
-    scene.setInsets(compact && w > innerHeight ? { left: 0, right: 250, top: 70, bottom: 0 } : { left: 0, right: 0, top: 84, bottom: 220 });
-  } else if (compact) {
-    const p = $('action').firstElementChild?.offsetHeight ?? 200;
-    scene.setInsets(w > innerHeight ? { left: 132, right: Math.min(340, w * 0.46) + 8, top: 50, bottom: 0 } : { left: 0, right: 0, top: 142, bottom: Math.min(p + 12, innerHeight * 0.56) });
-  } else if (w > 1020) scene.setInsets({ left: 236, right: 310, top: 62, bottom: Math.min(400, innerHeight * 0.45) });
-  else if (w > innerHeight) scene.setInsets({ left: 170, right: 320, top: 44, bottom: 0 });
-  else scene.setInsets({ left: 0, right: 0, top: 170, bottom: innerHeight * 0.47 });
+  const game = document.body.dataset.screen === 'game';
+  scene.follow = game;
+  if (!game) scene.setInsets(w > 900 ? { left: w * 0.4, right: 0, top: 0, bottom: 0 } : { left: 0, right: 0, top: 0, bottom: innerHeight * 0.55 });
+  else if (compact && side) scene.setInsets({ left: 0, right: 330, top: 64, bottom: 0 });
+  else scene.setInsets({ left: 0, right: 0, top: 84, bottom: Math.min(Math.max(210, ($('action').firstElementChild?.offsetHeight ?? 0) + 24), innerHeight * 0.55) });
 }
 addEventListener('resize', layout);
 
@@ -126,9 +105,10 @@ function savedName() { try { return localStorage.getItem('wharf.name') ?? ''; } 
 function renderHome() {
   screen('home');
   scene?.sync(null);
+  renderBar();
   const invited = cleanCode(location.hash.slice(1));
   const last = lastSession();
-  const name = h('input', { type: 'text', id: 'name', maxlength: 10, value: savedName(), placeholder: '例如：阿明', 'data-key': 'name' });
+  const name = h('input', { type: 'text', id: 'name', maxlength: 10, value: savedName(), placeholder: '你的名字', 'aria-label': '你的名字', 'data-key': 'name' });
   const code = h('input', { type: 'text', id: 'code', maxlength: 5, value: invited, placeholder: '房號', class: 'code', 'aria-label': '房號', autocapitalize: 'characters', autocomplete: 'off' });
   code.addEventListener('input', () => { code.value = cleanCode(code.value); });
   const go = (kind, opt = {}) => {
@@ -136,35 +116,22 @@ function renderHome() {
     try { localStorage.setItem('wharf.name', name.value.trim()); } catch { /* 不存也沒關係 */ }
     return begin(kind, { name: n, ...opt });
   };
-  // 單機先放兩位電腦，按「開航」就能玩
-  const solo = async () => { if (await go('local')) { session.send({ t: 'addbot' }); session.send({ t: 'addbot' }); session.send({ t: 'mode', mode: 'quick' }); } };
-  /** 一鍵開始：不用填名字、不用選規則 */
-  const kidPlay = async () => { if (await go('local')) { for (let i = 0; i < 2; i++) session.send({ t: 'addbot' }); session.send({ t: 'start' }); } };
+  /** 一鍵開始：不用填名字，兩位電腦陪玩 */
+  const play = async () => { if (await go('local')) { for (let i = 0; i < 2; i++) session.send({ t: 'addbot' }); session.send({ t: 'start' }); } };
   const join = () => {
     if (code.value.length !== 5) { toast('房號是 5 個英文或數字', true); code.focus(); return; }
+    closeDialog();
     go('guest', { code: code.value });
   };
-  if (!invited && !adult) {
-    fill($('home'), h('div', { class: 'hero kidhome' }, h('h1', {}, '季風碼頭'),
-      h('button', { type: 'button', class: 'kidbtn play', 'aria-label': '開始玩', onclick: kidPlay }, h('img', { src: KID_ART.play, alt: '' })),
-      h('div', { class: 'row center' },
-        h('button', { type: 'button', class: 'kidbtn family', 'aria-label': '和家人一起玩', onclick: () => go('host') }, h('img', { src: KID_ART.family, alt: '' })),
-        button('大人', () => { adult = true; renderHome(); renderBar(); }, 'ghost adult'))));
-    return;
-  }
-  fill($('home'),
-    h('div', { class: 'hero' },
-      h('h1', {}, '季風碼頭'),
-      h('p', { class: 'lead' }, '買股票、搶船位、鬥海盜'),
-      h('form', { class: 'ticket stack', onsubmit: (e) => { e.preventDefault(); if (invited) join(); else go('host'); } },
-        h('label', { for: 'name' }, '你的名字'), name,
-        invited
-          ? [h('button', { class: 'btn red big', type: 'submit' }, `加入房間 ${invited}`), h('div', { hidden: true }, code)]
-          : [h('button', { class: 'btn red big', type: 'submit' }, '開房間，找朋友玩'),
-            h('div', { class: 'row' }, code, button('加入', join, 'grow'))],
-        button('單機玩', solo, 'ghost'),
-        last && !invited && button(last.kind === 'local' ? '繼續上次的單機遊戲' : `回到房間 ${last.code}`, () => resume(last), 'ghost')),
-      h('div', { class: 'row links' }, !invited && button('小船長', () => { adult = false; renderHome(); renderBar(); }, 'link'), button('怎麼玩', showRules, 'link'), button('馬尼拉小百科', showBook, 'link'))));
+  const askCode = () => dialog(h('form', { class: 'stack', onsubmit: (e) => { e.preventDefault(); join(); } }, h('h2', {}, '輸入房號'), code, h('button', { type: 'submit', class: 'btn red big' }, '進去')));
+  const pad = (cls, art, label, onclick) => h('button', { type: 'button', class: `kidbtn ${cls}`, 'aria-label': label, onclick }, h('img', { src: art, alt: '' }));
+  fill($('home'), h('div', { class: 'hero' }, h('h1', {}, '季風碼頭'),
+    invited && h('div', { class: 'namebox' }, name),
+    pad('play', ART.play, invited ? `加入房間 ${invited}` : '開始玩', invited ? join : play),
+    !invited && h('div', { class: 'row center' },
+      last && pad('small', ART.again, last.kind === 'local' ? '繼續上次的遊戲' : `回到房間 ${last.code}`, () => resume(last)),
+      pad('small family', ART.family, '開房間，和家人一起玩', () => go('host')),
+      pad('small code', ART.key, '輸入房號', askCode))));
 }
 
 async function begin(kind, opt) {
@@ -247,6 +214,7 @@ function exit() {
   queue = [];
   hush();
   clearTimeout(promptTimer);
+  document.body.classList.remove('sideopen');
   voice?.close();
   voice = null;
   s?.leave();
@@ -296,7 +264,7 @@ function renderLobby() {
   const host = isHost();
   const full = v.seats.length >= MAX_PLAYERS;
   const set = v.settings;
-  const change = (patch) => session.send({ t: 'mode', mode: v.mode, settings: { ...set, ...patch } });
+  const change = (patch) => session.send({ t: 'rules', settings: { ...set, ...patch } });
   const watchers = v.members.filter((m) => !v.seats.some((s) => s.owner === m.cid));
 
   const seatRow = (s) => {
@@ -316,69 +284,63 @@ function renderLobby() {
     h('select', { disabled: !host, 'data-key': label, onchange: (e) => on(e.target.value) }, options.map(([val, text]) => h('option', { value: String(val), selected: String(val) === String(value) }, text))));
   const toggle = (label, key) => h('label', { class: 'check' }, h('input', { type: 'checkbox', disabled: !host, checked: set[key], 'data-key': key, onchange: (e) => change({ [key]: e.target.checked }) }), label);
 
+  const add = (art, label, onclick) => h('button', { type: 'button', class: 'addbtn', 'aria-label': label, title: label, disabled: full, onclick }, h('b', {}, '＋'), h('img', { src: art, alt: '' }));
   fill($('lobby'),
     h('div', { class: 'panel stack' },
       h('header', { class: 'row' },
         h('button', { type: 'button', class: 'iconbtn', 'aria-label': '離開', onclick: exit }, icon('back')),
-        h('h2', {}, session.online ? '碼頭集合處' : '單機遊戲')),
+        h('h2', {}, session.online ? '等大家來' : '準備好了嗎')),
       session.online && h('div', { class: 'ticket invite' },
         h('div', {}, h('small', {}, '房號'), h('strong', { class: 'roomcode' }, v.code)),
-        button([icon('link'), '邀請朋友'], invite, 'red')),
+        button([icon('link'), '邀請'], invite, 'red')),
       h('ul', { class: 'seats' }, v.seats.map(seatRow)),
-      h('div', { class: 'row wrap' },
-        host && button([icon('plus'), '電腦'], () => session.send({ t: 'addbot' }), 'small', { disabled: full }),
-        button([icon('plus'), '同機玩家'], () => session.send({ t: 'addlocal', name: `玩家${v.seats.length + 1}` }), 'small', { disabled: full }),
-        !v.seats.some((s) => s.owner === session.cid) && button('我要入座', () => session.send({ t: 'sit' }), 'small red', { disabled: full })),
       watchers.length > 0 && h('p', { class: 'hint' }, `觀戰：${watchers.map((m) => m.name).join('、')}`),
-      h('h3', {}, '玩法'),
-      h('div', { class: 'modes' }, Object.entries(MODES).map(([key, m]) => h('button', {
-        type: 'button', class: `mode ${v.mode === key ? 'on' : ''}`, disabled: !host, 'aria-pressed': String(v.mode === key),
-        onclick: () => session.send({ t: 'mode', mode: key }),
-      }, h('strong', {}, m.name), h('span', {}, m.desc)))),
-      !set.kid && h('details', { class: 'rules', open: $('lobby').querySelector('details')?.open }, h('summary', {}, '細部規則'),
-        h('div', { class: 'grid2' },
-          select('航季數', set.rounds, [2, 3, 4, 5, 6, 7, 8, 10].map((n) => [n, `${n} 個航季`]), (val) => change({ rounds: Number(val) })),
-          select('起始資金', set.startCash, [15, 24, 35, 50].map((n) => [n, money(n)]), (val) => change({ startCash: Number(val) })),
-          select('思考時間', set.timer, [[0, '不限時'], [30, '30 秒'], [60, '60 秒'], [90, '90 秒']], (val) => change({ timer: Number(val) }))),
-        h('div', { class: 'checks' }, toggle('顯示每艘船的進港機率', 'odds'), toggle('海盜', 'pirates'), toggle('進階：合股、產業、夜潮、委託', 'invest'))),
+      h('div', { class: 'row' },
+        host && add(ART.robot, '加一位電腦', () => session.send({ t: 'addbot' })),
+        add(ART.person, '加一位用這支手機的玩家', () => session.send({ t: 'addlocal', name: `玩家${v.seats.length + 1}` })),
+        !v.seats.some((s) => s.owner === session.cid) && button('我要玩', () => session.send({ t: 'sit' }), 'red', { disabled: full })),
       host
-        ? h('div', { class: 'startrow' }, button('開航！', () => session.send({ t: 'start' }), 'red big', { disabled: v.seats.length < 2 }), v.seats.length < 2 && h('p', { class: 'hint' }, '至少要兩位玩家，加一位電腦也可以。'))
-        : h('p', { class: 'hint center' }, '等房主按下開航…')));
+        ? h('div', { class: 'startrow' }, h('button', { type: 'button', class: 'kidbtn play', 'aria-label': '開始玩', disabled: v.seats.length < 2, onclick: () => session.send({ t: 'start' }) }, h('img', { src: ART.play, alt: '' })))
+        : h('div', { class: 'startrow' }, h('div', { class: 'thinking' }, pic(v.seats.find((x) => x.owner === v.host)?.token, 'face big'), dots())),
+      h('details', { class: 'rules', open: $('lobby').querySelector('details')?.open }, h('summary', {}, '調整'),
+        h('div', { class: 'grid2' },
+          select('玩幾季', set.rounds, [2, 3, 4, 5, 6, 7, 8, 10].map((n) => [n, `${n} 季`]), (val) => change({ rounds: Number(val) })),
+          select('一開始的錢', set.startCash, [15, 24, 35, 50].map((n) => [n, money(n)]), (val) => change({ startCash: Number(val) })),
+          select('思考時間', set.timer, [[0, '不限時'], [30, '30 秒'], [60, '60 秒'], [90, '90 秒']], (val) => change({ timer: Number(val) }))),
+        h('div', { class: 'checks' }, toggle('顯示進港機率', 'odds'), toggle('海盜', 'pirates'), toggle('合股、開店、夜潮、獎盃', 'invest')))));
 }
 
 /* ---------- 遊戲畫面 ---------- */
 
 function enterGame() {
   closeDialog();
-  picking = null;
+  steps = [{ at: 'main' }];
   shown = shown ?? queue[0]?.state;
   screen('game');
   scene.sync(shown);
   playMusic(true);
   renderAll();
-  if (shown.over) showResult();
+  if (shown.over) showResult(); else prompt();
 }
 
 function renderAll() {
   renderBar();
   renderPlayers();
-  renderMarket();
   renderAction();
 }
 
 const SFX = { bid: 'card', flag: 'bell', weather: 'card', tide: 'step', food: 'card', seat: 'step', post: 'step', buy: 'buy', sell: 'coin', odd: 'coin', roll: 'dice', reroll: 'dice', move: 'tide', storm: 'storm', arrive: 'bell', gain: 'coin', late: 'pay', stake: 'buy', venture: 'build', loan: 'coin', repay: 'pay', lose: 'pay', raid: 'jail', robbed: 'jail', toll: 'pay', fight: 'dice', night: 'storm', dare: 'dice', goal: 'cheer', over: 'win' };
-const LOUD = ['flag', 'weather', 'food', 'seat', 'post', 'buy', 'sell', 'odd', 'reroll', 'storm', 'arrive', 'late', 'prices', 'stake', 'venture', 'loan', 'lose', 'raid', 'robbed', 'toll', 'fight', 'night', 'dare', 'goal'];
-
 /** 依序播放收到的事件，播完才更新成最新狀態 */
 async function pump() {
-  if (queue[0]?.state.kid) { kidPump(); return; }
   if (playing) return;
   playing = true;
+  clearTimeout(promptTimer);
   const mine = session;
-  picking = null;
   while (queue.length && session === mine) {
     const { state, events } = queue.shift();
     const rush = document.hidden || queue.length > 2;
+    if (shown?.over && !state.over) { closeDialog(); shown = state; scene.sync(state); renderPlayers(); } // 再玩一局
+    if (!shown || actor(shown) !== actor(state) || shown.phase !== state.phase || events.some((e) => e.t === 'turn' || ['food', 'loan', 'repay'].includes(e.t))) steps = [{ at: 'main' }];
     renderAction();
     let mineGain = 0;
     const cash = Object.fromEntries((shown ?? state).players.map((p) => [p.id, p.cash]));
@@ -391,7 +353,8 @@ async function pump() {
       if (rush) continue;
       sfx(e.t === 'weather' && e.weather === 'bagyo' ? 'storm' : SFX[e.t]);
       bumpCash(e, cash);
-      if (LOUD.includes(e.t)) announce(e, line, eventMs(e));
+      show(e, state);
+      speak(e, events);
       const anim = scene.play(e, state);
       if ((e.t === 'goal' || (['dare', 'fight'].includes(e.t) && e.ok)) && isMine(e.id)) wait(e.t === 'goal' ? 0 : eventMs(e) - 200).then(() => { if (session === mine) celebrate(); });
       await Promise.all([anim, wait(e.t === 'turn' || e.t === 'over' ? 0 : eventMs(e))]);
@@ -402,59 +365,32 @@ async function pump() {
     // 舵手還在決定時，骰子要留在船上
     if (state.phase !== 'helm' || rush) scene.sync(state);
     renderPlayers();
-    renderMarket();
     const now = actor(state);
     if (now && now !== before && isMine(now) && !seatOf(now).auto) sfx('turn');
-    if (mineGain >= 12 && !rush) { celebrate(); announce({ t: 'big' }, `大豐收！這一波進帳 ${money(mineGain)}`, 1500); }
-    if (state.over) { celebrate(60); showResult(); }
-  }
-  playing = false;
-  if (session !== mine) { if (queue.length) pump(); return; }
-  if (session?.game) renderAction();
-}
-
-/** 小船長：一步一步慢慢演，配上語音 */
-async function kidPump() {
-  if (playing) return;
-  playing = true;
-  const mine = session;
-  while (queue.length && session === mine) {
-    const { state, events } = queue.shift();
-    const rush = document.hidden || queue.length > 2;
-    if (shown?.over && !state.over) { closeDialog(); shown = state; layout(); scene.sync(state); renderPlayers(); }
-    renderAction();
-    const cash = Object.fromEntries((shown ?? state).players.map((p) => [p.id, p.cash]));
-    // 一趟結束時，演出要用這一趟的船，不能先跳到下一趟
-    for (const e of events) {
-      if (session !== mine || !session.game || rush) break;
-      sfx({ pick: 'step', boo: 'jail', scared: 'cheer' }[e.t] ?? SFX[e.t]);
-      if (e.t === 'boo') say('boo');
-      if (e.t === 'scared') say('scared');
-      if (e.t === 'arrive') { say(events.some((x) => x.t === 'gain' && isMine(x.id) && x.amount > 1) ? 'win' : 'done'); celebrate(36); }
-      if (e.t === 'gain') { cash[e.id] += e.amount; const row = $('players').querySelector(`[data-id="${e.id}"]`); if (row) { row.querySelector('.cash').textContent = cash[e.id]; row.append(h('span', { class: 'delta up', onanimationend: (x) => x.target.remove() }, `+${e.amount}`)); } }
-      if (e.t === 'round' && e.round > 1) await wait(700);
-      await Promise.all([scene.play(e, state), wait(e.t === 'turn' || e.t === 'over' ? 0 : eventMs(e))]);
-    }
-    if (session !== mine || !session.game) break;
-    shown = state;
-    scene.sync(state);
-    renderPlayers();
-    if (state.over) { say('over'); celebrate(60); showResult(); }
+    if (mineGain >= 12 && !rush) celebrate();
+    if (state.over) { say('玩完了！好棒！'); celebrate(60); showResult(); }
   }
   playing = false;
   if (session !== mine) { if (queue.length) pump(); return; }
   if (session?.game) { renderAction(); prompt(); }
 }
 
-/** 輪到小朋友時用說的，太久沒動就再說一次 */
+/** 大事用說的，不識字也知道發生什麼 */
+function speak(e, events) {
+  if (e.t === 'weather') say(`${WEATHER[e.weather].name}！`);
+  if (e.t === 'raid') say('海盜來了！');
+  if (e.t === 'arrive') say(events.some((x) => x.t === 'gain' && isMine(x.id) && x.ship === e.ship) ? '到了！好多金幣！' : '到了！');
+  if (e.t === 'goal' && isMine(e.id)) say('你拿到獎盃了！');
+}
+
+/** 輪到自己時念出問題，太久沒動再提醒，最多三次 */
 let promptTimer;
-function prompt() {
+function prompt(times = 3) {
   clearTimeout(promptTimer);
-  if (!shown?.kid || shown.over || playing || !session?.game) return;
-  const id = actor(shown);
-  if (!isMine(id)) return;
-  say(shown.phase);
-  promptTimer = setTimeout(prompt, 9000);
+  const id = myTurn();
+  if (!id || !times) return;
+  say(view(shown, id, steps.at(-1), () => {}).say);
+  promptTimer = setTimeout(prompt, 12000, times - 1);
 }
 
 /** 灑金幣慶祝 */
@@ -472,375 +408,125 @@ function bumpCash(e, cash) {
   cash[e.id] += n;
   const row = $('players').querySelector(`[data-id="${e.id}"]`);
   if (!row) return;
-  row.querySelector('.cash').textContent = money(cash[e.id]);
+  row.querySelector('.cash').textContent = cash[e.id];
   row.append(h('span', { class: `delta ${n > 0 ? 'up' : 'down'}`, onanimationend: (ev) => ev.target.remove() }, `${n > 0 ? '+' : ''}${n}`));
 }
 
-let announceTimer;
-function announce(e, text, ms) {
-  let body = h('div', { class: `announce ${['goal', 'big'].includes(e.t) || ((e.t === 'dare' || e.t === 'fight') && e.ok) ? 'grand' : ''} ${['raid', 'robbed', 'night'].includes(e.t) || e.ok === false ? 'danger' : ''}` }, text);
-  if (e.t === 'weather') body = weatherCard(e.weather, { big: true });
+let cardTimer;
+/** 畫面中間跳出一張圖：誰、做了什麼、多少錢 */
+function show(e, state) {
+  let body = null;
   if (e.t === 'prices') {
-    body = h('div', { class: 'announce prices' }, h('strong', {}, '收盤股價'), h('div', { class: 'row wrap center' }, Object.keys(GOODS).map((g) => {
+    body = h('div', { class: 'did prices' }, Object.keys(GOODS).map((g) => {
       const d = e.after[g] - e.before[g];
-      return h('span', { class: 'pricebox' }, goodDot(g), h('b', {}, `${e.after[g]}`), h('i', { class: d > 0 ? 'up' : d < 0 ? 'down' : '' }, d > 0 ? `▲${d}` : d < 0 ? `▼${-d}` : '－'));
-    })));
+      return h('span', { style: { '--c': GOODS[g].color } }, h('img', { src: ART[g], alt: GOODS[g].name }), h('b', {}, String(e.after[g])), h('i', { class: d > 0 ? 'up' : d < 0 ? 'down' : '' }, d > 0 ? '▲' : d < 0 ? '▼' : '－'));
+    }));
+  } else {
+    const it = picture(e, state);
+    if (!it) return;
+    const p = e.id && playerOf(state, e.id);
+    body = h('div', { class: `did ${['goal', 'arrive', 'weather'].includes(e.t) || e.ok ? 'grand' : ''}` }, p && face(p), h('span', { class: 'what', style: { '--c': it[1] } }, h('img', { src: it[0], alt: '' })), it[2]);
   }
   fill($('card'), body);
-  clearTimeout(announceTimer);
-  announceTimer = setTimeout(() => fill($('card')), ms + (e.t === 'prices' ? 1800 : 500));
+  clearTimeout(cardTimer);
+  cardTimer = setTimeout(() => fill($('card')), eventMs(e) + (e.t === 'prices' ? 1800 : 350));
 }
 
 const goodDot = (g) => h('span', { class: 'good', style: { '--g': GOODS[g].color }, title: GOODS[g].name }, GOODS[g].short);
 
-function weatherCard(key, { big = false, onclick } = {}) {
-  const w = WEATHER[key];
-  return h(onclick ? 'button' : 'div', { ...(onclick ? { type: 'button', onclick } : {}), class: `weather ${key} ${big ? 'big' : ''}` },
-    h('strong', {}, w.name), h('span', {}, w.brief));
-}
+const face = (p, cls = '') => h('img', { class: `face ${cls}`, src: TOKEN_ART[p.token], alt: p.name, style: { '--c': p.color } });
+const dots = () => h('span', { class: 'dots', role: 'img', 'aria-label': '等一下' }, h('i'), h('i'), h('i'));
 
-/** 畫面上以誰的角度顯示持有張數：輪到自己時看自己，否則看自己的第一個角色 */
-function focusPlayer() {
-  const now = actor(shown);
-  const seat = now && isMine(now) ? now : session.view.seats.find((s) => s.owner === session.cid)?.id;
-  return playerOf(shown, seat);
+function weatherCard(key) {
+  const w = WEATHER[key];
+  return h('div', { class: 'fact' }, h('img', { src: ART[key], alt: '' }), h('div', {}, h('strong', {}, w.name), h('p', {}, w.desc)));
 }
 
 function markTurn(id) {
-  for (const el of $('players').querySelectorAll('.player')) el.classList.toggle('turn', el.dataset.id === id);
+  for (const el of $('players').querySelectorAll('.kidp')) el.classList.toggle('turn', el.dataset.id === id);
 }
 
 function renderPlayers() {
   if (!shown || !session?.view) return;
-  const el = $('players');
-  if (shown.kid) { fill(el, kidPlayers(shown, isMine)); return; }
-  const v = session.view;
   const turn = actor(shown);
-  const watchers = v.members.filter((m) => m.online && !v.seats.some((s) => s.owner === m.cid));
-  const keep = el.scrollLeft;
-  fill(el,
-    h('div', { class: 'status' }, h('strong', {}, `第 ${shown.round}／${shown.settings.rounds} 航季`),
-      h('span', {}, shown.tide ? `第 ${shown.tide}／${TIDES} 次漲潮前` : '搶領航旗')),
-    shown.players.map((p) => {
-      const seat = seatOf(p.id);
-      const m = memberOf(seat?.owner);
-      const notes = [!seat?.bot && seat?.auto && '託管', !seat?.bot && m && !m.online && '離線', seat?.bot && '電腦'].filter(Boolean);
-      return h('button', { type: 'button', class: `player ${p.id === turn ? 'turn' : ''}`, style: { '--c': p.color }, 'data-id': p.id, 'data-cid': seat?.owner ?? '', onclick: () => showPlayer(p.id) },
-        pic(p.token),
-        h('span', { class: 'info' },
-          h('span', { class: 'who' }, h('span', { class: 'name' }, p.name), session.online && m?.mic && icon('mic'), p.id === shown.first && h('b', { class: 'flag', title: '領航旗' }, '旗'), notes.length > 0 && h('small', {}, notes.join('・'))),
-          h('span', { class: 'line2' }, h('span', { class: 'cash' }, money(p.cash)),
-            h('span', { class: 'hold' }, Object.keys(GOODS).filter((g) => p.shares[g]).map((g) => h('i', { style: { '--g': GOODS[g].color }, title: `${GOODS[g].name} ${p.shares[g]} 張` }, String(p.shares[g])))))));
-    }),
-    shown.goals.length > 0 && h('div', { class: 'goals' }, h('strong', {}, '商會委託'), shown.goals.map(goalLine)),
-    watchers.length > 0 && h('p', { class: 'hint watch' }, `觀戰：${watchers.map((m) => m.name).join('、')}`));
-  el.scrollLeft = keep;
-  const now = el.querySelector('.turn');
-  if (now && el.dataset.turn !== turn && el.scrollWidth > el.clientWidth) el.scrollLeft = now.offsetLeft - (el.clientWidth - now.offsetWidth) / 2;
-  el.dataset.turn = turn ?? '';
+  const list = [...shown.players].sort((a, b) => isMine(b.id) - isMine(a.id)); // 自己排第一個
+  fill($('players'), list.map((p) => {
+    const seat = seatOf(p.id);
+    const m = memberOf(seat?.owner);
+    const away = !seat?.bot && (seat?.auto || (m && !m.online));
+    return h('button', { type: 'button', class: `kidp ${p.id === turn ? 'turn' : ''} ${isMine(p.id) ? 'me' : ''} ${away ? 'away' : ''}`, 'data-id': p.id, 'data-cid': seat?.owner ?? '', 'aria-label': `${p.name}，${p.cash} 元${away ? '，不在' : ''}`, onclick: () => showPlayer(p.id) },
+      face(p), p.id === shown.first && shown.weather && h('img', { class: 'first', src: ART.flag, alt: '先手' }), h('span', { class: 'purse' }, h('i', { class: 'gold' }), h('b', { class: 'cash' }, String(p.cash))));
+  }), h('div', { class: 'when', role: 'img', 'aria-label': `第 ${shown.round} 季，共 ${shown.settings.rounds} 季，第 ${shown.tide} 次漲潮前` },
+    shown.weather && h('img', { src: ART[shown.weather], alt: '' }), Array.from({ length: shown.settings.rounds }, (_, k) => h('i', { class: k + 1 < shown.round ? 'past' : k + 1 === shown.round ? 'now' : '' }))));
 }
 
-function goalLine({ key, by }) {
-  const g = GOALS[key];
-  const p = by && playerOf(shown, by);
-  return h('div', { class: `goal ${by ? 'done' : ''}`, style: { '--c': p?.color ?? '#888' } }, h('b', {}, g.name), h('span', {}, by ? `${p.name} 達成` : g.desc), h('i', {}, `+${g.reward}`));
-}
+/* ---------- 下方：一次一件事 ---------- */
 
-function renderMarket() {
-  if (!shown) return;
-  if (shown.kid) { fill($('market')); return; }
-  const me = focusPlayer();
-  fill($('market'),
-    shown.weather && h('button', { type: 'button', class: `wx ${shown.weather}`, onclick: () => showWeather(shown.weather) }, WEATHER[shown.weather].name),
-    Object.keys(GOODS).map((g) => h('button', { type: 'button', class: `ware ${me?.shares[g] ? 'own' : ''}`, 'aria-label': `${GOODS[g].name}，價格 ${shown.prices[g]}，持有 ${me?.shares[g] ?? 0} 張`, onclick: () => showGood(g) },
-      goodDot(g), h('span', { class: 'gname' }, GOODS[g].name), h('b', {}, money(shown.prices[g])), me && h('small', {}, `${me.shares[g]} 張`))));
-}
+const send = (id, action) => { clearTimeout(promptTimer); hush(); session.send({ t: 'act', seat: id, action }); };
 
-/* ---------- 行動面板 ---------- */
-
-const send = (id, action) => { picking = null; advice = null; session.send({ t: 'act', seat: id, action }); };
-/** 現在輪到自己操作、而且在做事階段，就回傳角色 id */
-function myAct() {
-  if (playing || !shown || shown.phase !== 'act') return null;
+/** 現在輪到自己操作，就回傳角色 id */
+function myTurn() {
+  if (playing || !shown || shown.over || !session?.game) return null;
   const id = actor(shown);
   return isMine(id) && !seatOf(id).auto ? id : null;
 }
-
-function seatButtons(x) {
-  const id = myAct();
-  const cash = id ? playerOf(shown, id).cash : 0;
-  return h('div', { class: 'seatsrow' }, x.seats.map((q) => {
-    const r = ROLES[q.role];
-    if (q.by) { const p = playerOf(shown, q.by); return h('span', { class: 'crew', style: { '--c': p.color }, title: `${p.name}（${r.name}）` }, pic(p.token), r.name); }
-    const cost = shown.phase === 'act' ? seatCost(shown, q.role) : r.cost;
-    return h('button', { type: 'button', class: 'crew open', title: r.desc, disabled: !id || cash < cost || x.rank !== null, onclick: () => { closeDialog(); send(id, { type: 'seat', ship: x.key, role: q.role }); } },
-      h('b', {}, r.name), h('span', {}, `${cost} → ${r.pay}${q.role === 'porter' ? '＋股' : ''}`));
-  }));
+/** 走到下一步；swap 代表留在同一層，例如改張數 */
+function go(step, swap = false) {
+  if (swap) steps.pop();
+  steps.push(step);
+  renderAction();
+  if (!swap) prompt();
 }
-
-/** 一條小航道：船走到哪、沙洲和海盜在哪 */
-function track(x) {
-  const at = (n) => `${(n / GOAL) * 100}%`;
-  const { pirate } = shown;
-  return h('div', { class: 'track', role: 'img', 'aria-label': `第 ${x.pos} 格，碼頭在第 ${GOAL} 格${pirate !== null ? `，海盜守第 ${pirate} 到 ${pirate + PIRATE.reach - 1} 格` : ''}` },
-    h('i', { class: 'bar', style: { left: at(BAR) } }),
-    pirate !== null && h('i', { class: 'pirate', style: { left: at(pirate - 0.5), width: at(PIRATE.reach) } }, '海盜'),
-    h('i', { class: 'gone', style: { width: at(x.pos), background: GOODS[x.good].color } }),
-    h('i', { class: 'me', style: { left: at(x.pos), background: GOODS[x.good].color } }, x.pos));
-}
-
-const oddsTag = (x) => {
-  const p = shown.weather && shown.settings.odds && x.rank === null ? Math.round(chance(shown, x.key) * 100) : null;
-  return p !== null && h('span', { class: `odds ${p >= 60 ? 'hi' : p < 35 ? 'lo' : ''}`, title: '進港機率' }, `${p}%`);
-};
-const stakeLine = (x) => x.stakes.length > 0 && h('p', { class: 'hint' }, '合股：', x.stakes.map((q) => `${nameOf(q.by)} ${money(q.amount)}×${q.mult}`).join('、'));
-const shipNote = (x) => (x.rank !== null ? `第 ${x.rank + 1} 名` : x.boost ? `下潮 ${x.boost > 0 ? '+' : '−'}${Math.abs(x.boost)}` : '');
-
-function shipPanel(x) {
-  return h('div', { class: `shipbox ${x.rank !== null ? 'done' : ''}` },
-    h('button', { type: 'button', class: 'shiphead', onclick: () => showShip(x.key) }, goodDot(x.good), h('strong', {}, SHIPS[x.key].name), h('span', { class: 'hint' }, shipNote(x)), oddsTag(x)),
-    x.rank === null && track(x), seatButtons(x), stakeLine(x));
-}
-
-/** 手機：四艘船一眼看完，點一艘再選位子 */
-function shipPicker() {
-  const x = shown.ships.find((q) => q.key === pickedShip && q.rank === null) ?? shown.ships.find((q) => q.rank === null) ?? shown.ships[0];
-  return h('div', { class: 'picker' },
-    h('div', { class: 'minis' }, shown.ships.map((q) => h('button', { type: 'button', class: `mini ${q === x ? 'on' : ''} ${q.rank !== null ? 'done' : ''}`, 'aria-pressed': String(q === x), onclick: () => { pickedShip = q.key; renderAction(); } },
-      h('span', { class: 'shiphead' }, goodDot(q.good), h('strong', {}, SHIPS[q.key].name.replace('帆船', '').replace('駁船', '').replace('小', '')), oddsTag(q) || h('span', { class: 'hint odds' }, shipNote(q))),
-      q.rank === null && track(q),
-      h('span', { class: 'aboard' }, q.seats.filter((k) => k.by).map((k) => h('i', { style: { '--c': playerOf(shown, k.by).color } })))))),
-    seatButtons(x), stakeLine(x));
-}
-
-function postCard(key) {
-  const id = myAct();
-  const post = POSTS[key];
-  const cost = shown.phase === 'act' ? postCost(shown, key) : post.cost;
-  const by = (shown.posts[key] ?? []).map((s) => playerOf(shown, s.by));
-  const open = postOpen(shown, key) && !(key === 'quiapo' && shown.landed);
-  const cash = id ? playerOf(shown, id).cash : 0;
-  return h('button', { type: 'button', class: 'post', title: post.desc, disabled: !id || !open || cash < cost, onclick: () => choosePost(id, key) },
-    h('strong', {}, post.name.replace(/(瞭望台|燈塔|船塢|海關|猜船|商行|市集|碼頭)$/, '')), h('span', { class: 'cost' }, cost ? money(cost) : '免費'),
-    h('span', { class: 'desc' }, key === 'quiapo' && shown.tide ? `猜第一名 +${quiapoPay(shown.tide)}` : post.brief, BETS[key] && h('em', { class: BETS[key] === '押成功' ? 'win' : 'miss' }, BETS[key])),
-    by.length > 0 && h('span', { class: 'by' }, by.map((p) => h('i', { style: { '--c': p.color } }, p.name))));
-}
-
-function choosePost(id, key) {
-  closeDialog();
-  const eaten = Object.keys(FOODS).filter((f) => !playerOf(shown, id).food.includes(f));
-  if (key === 'quiapo' || key === 'binondo' || key === 'tug' || (key === 'divisoria' && eaten.length > 1)) { picking = { kind: key, id, eaten }; renderAction(); } else send(id, { type: 'post', post: key });
-}
-
-function marketRow(g) {
-  const id = myAct();
-  const me = focusPlayer();
-  const price = shown.prices[g];
-  const ship = shown.ships.find((x) => x.good === g);
-  const go = (type) => () => { closeDialog(); send(id, { type, good: g, n: lot }); };
-  return h('div', { class: 'trade', style: { '--g': GOODS[g].color } },
-    h('button', { type: 'button', class: 'tradehead', onclick: () => showGood(g) }, goodDot(g), h('strong', {}, GOODS[g].name), h('b', {}, money(price)), spark(shown.history[g], GOODS[g].color)),
-    h('span', { class: 'hint' }, `${me?.shares[g] ?? 0} 張・${ship ? GOODS[g].brief : '沒出航'}`),
-    button(`買 ${money(price * lot)}`, go('buy'), 'small', { disabled: !id || me.cash < price * lot || left(shown, g) < lot }),
-    button(`賣 ${money(price * lot)}`, go('sell'), 'small ghost', { disabled: !id || me.shares[g] < lot }));
-}
-
-const lotPicker = () => h('div', { class: 'row lots' }, Array.from({ length: LOT }, (_, k) => h('button', { type: 'button', class: `chip ${lot === k + 1 ? 'on' : ''}`, style: { '--g': '#6b3f26' }, 'aria-pressed': String(lot === k + 1), onclick: () => { lot = k + 1; renderAction(); } }, `${k + 1} 張`)));
-
-function loanRow() {
-  const id = myAct();
-  const me = focusPlayer();
-  return me && h('div', { class: 'row wrap' }, h('h3', {}, '借錢'), h('span', { class: 'hint' }, `${me.loans}／${LOAN.max} 筆・每季利息 ${LOAN.interest}`),
-      button(`借 ${money(LOAN.cash)}`, () => send(id, { type: 'loan' }), 'small', { disabled: !id || me.loans >= LOAN.max || Object.values(me.shares).reduce((a, b) => a + b, 0) <= me.loans }),
-      button(`還 ${money(LOAN.cash)}`, () => send(id, { type: 'repay' }), 'small ghost', { disabled: !id || !me.loans || me.cash < LOAN.cash }));
-}
-
-function investPanel() {
-  const id = myAct();
-  const me = focusPlayer();
-  const stakes = shown.ships.map((x) => {
-    const mult = shown.weather ? oddsOf(shown, x.key) : 0;
-    const had = x.stakes.find((q) => q.by === me?.id);
-    return h('div', { class: 'stake' }, goodDot(x.good), h('strong', {}, SHIPS[x.key].name), h('span', { class: 'mult' }, had ? `已合股 ×${had.mult}` : mult ? `×${mult}` : '停收'),
-      !had && mult > 0 && STAKES.map((n) => button(`${n} → ${Math.round(n * mult)}`, () => send(id, { type: 'stake', ship: x.key, amount: n }), 'small', { disabled: !id || me.cash < n })));
-  });
-  const ventures = Object.entries(VENTURES).map(([v, it]) => {
-    const o = ownerOf(shown, v);
-    const cost = me ? ventureCost(shown, me.id, v) : it.cost;
-    const ok = me && canVenture(shown, me.id, v);
-    return h('button', { type: 'button', class: 'post', disabled: !id || !ok || me.cash < cost, onclick: () => send(id, { type: 'venture', venture: v }) },
-      h('strong', {}, it.name), h('span', { class: 'cost' }, o && o !== me ? '' : o?.ventures[v] === 2 ? '已擴建' : `${o ? '擴建' : '買下'} ${money(cost)}`),
-      h('span', { class: 'desc' }, it.brief), o && h('span', { class: 'by' }, h('i', { style: { '--c': o.color } }, `${o.name}${o.ventures[v] === 2 ? ' ×2' : ''}`)));
-  });
-  return h('div', { class: 'stack' },
-    h('div', { class: 'invsec' }, h('h3', {}, '合股'), h('p', { class: 'hint' }, '進港就贏，沒進港全賠')),
-    h('div', { class: 'grid stakes' }, stakes),
-    h('div', { class: 'invsec' }, h('h3', {}, '產業'), h('p', { class: 'hint' }, '每季收錢，最多 3 間')),
-    h('div', { class: 'grid posts' }, ventures),
-    h('div', { class: 'goals inpanel' }, h('h3', {}, '商會委託'), shown.goals.map(goalLine)));
-}
-
-/* ---------- 新手引導和軍師建議 ---------- */
-
-const TIPS = {
-  bid: '得標的人挑天氣，並且先行動。',
-  weather: '挑對自己有利的天氣。',
-  ship: '選船、選位子。左邊付錢，右邊是進港後的工錢。',
-  post: '岸上工作不怕某一艘船沒進港。',
-  trade: '低買高賣。船進港，股票就漲。',
-  invest: '倍率越高越難中，產業比較穩。',
-  helm: '點數不好？可以重擲一次。',
-  raid: '付錢安全，迎戰有戰利品。',
-  night: '穩穩拿錢，還是賭一把？',
-};
-const readTips = () => { try { return JSON.parse(localStorage.getItem('wharf.tips')) ?? {}; } catch { return {}; } };
-function tip(key) {
-  const seen = readTips();
-  if (!TIPS[key] || seen[key] || seen.off) return null;
-  const mark = (k) => { try { localStorage.setItem('wharf.tips', JSON.stringify({ ...readTips(), [k]: 1 })); } catch { /* 不存也沒關係 */ } renderAction(); };
-  return h('div', { class: 'tip' }, h('p', {}, TIPS[key]), button('知道了', () => mark(key), 'small'));
-}
-
-function adviceText({ action: a }) {
-  const pct = (k) => `進港 ${Math.round(chance(shown, k) * 100)}%`;
-  switch (a.type) {
-    case 'bid': return `喊 ${money(a.amount)}`;
-    case 'pass': return '不搶，省錢';
-    case 'weather': return `選「${WEATHER[a.weather].name}」`;
-    case 'reroll': return '重擲';
-    case 'keep': return '照走';
-    case 'toll': return '付錢，勝率不高';
-    case 'fight': return '迎戰，值得拚';
-    case 'dare': return '闖！報酬大於風險';
-    case 'anchor': return '下錨，機會太小';
-    case 'seat': return `${SHIPS[a.ship].name}${ROLES[a.role].name}・${pct(a.ship)}`;
-    case 'post': if (a.post === 'tug') return `把${SHIPS[a.ship].name}${a.dir > 0 ? '往前拖 2 格' : '拖住 2 格'}`;
-      return `去${POSTS[a.post].name}${a.ship ? `猜${SHIPS[a.ship].name}` : a.good ? `買${GOODS[a.good].name}` : ''}`;
-    case 'buy': return `買 ${a.n} 張${GOODS[a.good].name}，看漲`;
-    case 'sell': return `賣 ${a.n} 張${GOODS[a.good].name}`;
-    case 'stake': return `合股${SHIPS[a.ship].name} ${money(a.amount)}・${pct(a.ship)}`;
-    case 'venture': return `買下${VENTURES[a.venture].name}，${VENTURES[a.venture].brief}`;
-    case 'loan': return '先借錢周轉';
-    case 'repay': return '還錢，省利息';
-    case 'food': return `吃${FOODS[a.food].name}，${FOODS[a.food].brief}`;
-    default: return '打零工，穩拿 2';
-  }
-}
-const ask = (id) => button('建議', () => { advice = { id, seq: session.seq, ...advise(shown, id) }; renderAction(); }, 'small ghost');
-function adviceBar(id) {
-  if (!advice || advice.id !== id || advice.seq !== session.seq) return ask(id);
-  return h('div', { class: 'tip advice' }, h('p', {}, adviceText(advice)), button('照做', () => send(id, advice.action), 'small red'));
-}
-
-function boardTabs() {
-  const tabs = { ship: '上船', post: '岸上', trade: '股市', ...(shown.settings.invest ? { invest: '投資' } : {}) };
-  if (!tabs[tab]) tab = 'ship';
-  return [
-    h('div', { class: 'tabs', role: 'tablist' }, Object.entries(tabs).map(([k, name]) => h('button', { type: 'button', role: 'tab', 'aria-selected': String(tab === k), class: tab === k ? 'on' : '', onclick: () => { tab = k; renderAction(); } }, name)), myAct() && ask(myAct())),
-    tab === 'ship' && (compact ? shipPicker() : h('div', { class: 'grid ships' }, shown.ships.map(shipPanel))),
-    tab === 'post' && h('div', { class: 'grid posts' }, Object.keys(shown.posts).map(postCard)),
-    tab === 'trade' && [lotPicker(), h('div', { class: 'grid trades' }, Object.keys(GOODS).map(marketRow)), loanRow()],
-    tab === 'invest' && investPanel(),
-  ];
-}
-
-function pickPanel(head) {
-  const { kind, id, eaten } = picking;
-  const go = (a) => () => send(id, a);
-  const cancel = button('取消', () => { picking = null; renderAction(); }, 'ghost');
-  const afloat = shown.ships.filter((x) => x.rank === null);
-  const shipBtn = (x, a) => h('button', { type: 'button', class: 'choice', onclick: go({ ...a, ship: x.key }) }, goodDot(x.good), SHIPS[x.key].name, h('small', {}, `還差 ${GOAL - x.pos} 格`));
-  if (kind === 'quiapo') return [head('誰會第一？'), h('div', { class: 'row wrap' }, afloat.map((x) => shipBtn(x, { type: 'post', post: 'quiapo' })), cancel)];
-  if (kind === 'tug') return [head('拖哪艘船？'), h('div', { class: 'tugs' }, afloat.map((x) => h('div', { class: 'row' }, goodDot(x.good), h('strong', { class: 'grow' }, SHIPS[x.key].name), button('−2', go({ type: 'post', post: 'tug', ship: x.key, dir: -1 }), 'ghost'), button('+2', go({ type: 'post', post: 'tug', ship: x.key, dir: 1 }), 'red')))), cancel];
-  if (kind === 'salabat') return [head('哪艘船 +2 格？'), h('div', { class: 'row wrap' }, afloat.map((x) => shipBtn(x, { type: 'food', food: 'salabat' })), cancel)];
-  if (kind === 'binondo') {
-    const { cash } = playerOf(shown, id);
-    return [head('買哪支？一次 3 張'), h('div', { class: 'row wrap' }, Object.keys(GOODS).map((g) => {
-      const cost = Math.max(1, shown.prices[g] - 1) * LOT;
-      return h('button', { type: 'button', class: 'choice', disabled: cash < cost || left(shown, g) < LOT, onclick: go({ type: 'post', post: 'binondo', good: g }) }, goodDot(g), GOODS[g].name, h('small', {}, `共 ${money(cost)}`));
-    }), cancel)];
-  }
-  return [head('要補回哪一份點心？'), h('div', { class: 'row wrap' }, eaten.map((f) => h('button', { type: 'button', class: 'choice', onclick: go({ type: 'post', post: 'divisoria', food: f }) }, h('img', { src: FOOD_ART[f], alt: '' }), FOODS[f].name)), cancel)];
+function back() {
+  steps.pop();
+  if (!steps.length) steps = [{ at: 'main' }];
+  renderAction();
+  prompt();
 }
 
 function renderAction() {
   const el = $('action');
   if (!session?.game || !shown) return;
-  if (shown.kid) {
-    el.classList.remove('wait');
-    const id = actor(shown);
-    fill(el, shown.over ? h('div', { class: 'kidpanel' }) : kidPanel(shown, { mine: isMine(id), busy: playing, send: (seat, action) => { clearTimeout(promptTimer); hush(); fill(el, h('div', { class: 'kidpanel' })); send(seat, action); } }));
-    return;
-  }
-  if (playing) { el.classList.add('wait'); el.querySelectorAll('button').forEach((b) => { b.disabled = true; }); return; }
-  el.classList.remove('wait');
-  const s = shown;
-  const ph = phase(s);
-  if (ph === 'over') {
-    fill(el, h('div', { class: 'panel' }, h('p', {}, '這一局結束了'), h('div', { class: 'row' }, button('看結果', showResult, 'red'))));
-    return;
-  }
-  const id = actor(s);
-  const me = playerOf(s, id);
-  const seat = seatOf(id);
-  const head = (text) => h('div', { class: 'head', style: { '--c': me.color } }, pic(me.token), h('strong', {}, me.name), h('span', {}, text));
+  if (playing) { fill(el); return; }
   const timer = h('i', { class: 'timer', id: 'timer' });
+  const id = myTurn();
+  if (shown.over) {
+    fill(el, h('div', { class: 'ask' }, h('button', { type: 'button', class: 'kidbtn small', 'aria-label': '看結果', onclick: showResult }, h('img', { src: ART.crown, alt: '' }))));
+  } else if (!id) {
+    const mine = session.view.seats.filter((x) => x.owner === session.cid && x.auto);
+    fill(el, h('div', { class: 'ask' }, timer, mine.length > 0
+      ? h('button', { type: 'button', class: 'kidbtn small', 'aria-label': '我回來了', onclick: () => mine.forEach((x) => session.send({ t: 'auto', seat: x.id, on: false })) }, h('img', { src: ART.hand, alt: '' }))
+      : h('div', { class: 'thinking' }, face(playerOf(shown, actor(shown)), 'big'), dots())));
+  } else {
+    const main = shown.phase === 'act' && steps.length === 1;
+    const v = view(shown, id, steps.at(-1), go);
+    const pal = session.view.seats.filter((x) => x.owner === session.cid).length > 1 && face(playerOf(shown, id)); // 同機輪流時提醒換誰
+    const n = v.tiles.length;
+    fill(el, h('div', { class: 'ask mine', 'data-step': shown.phase === 'act' ? steps.at(-1).at : shown.phase }, timer,
+      h('header', {},
+        main && h('button', { type: 'button', class: 'round', 'aria-label': '更多', onclick: () => go({ at: 'more' }) }, h('span', { class: 'plus' }, '＋')),
+        shown.phase === 'act' && !main && h('button', { type: 'button', class: 'round', 'aria-label': '回上一步', onclick: back }, icon('back')),
+        h('button', { type: 'button', class: 'question', onclick: () => explain(v.info) }, pal, h('span', {}, v.ask)),
+        h('button', { type: 'button', class: 'round star', 'aria-label': '幫我選', title: '幫我選', onclick: () => { fill(el); send(id, decide(shown, id)); } }, h('img', { src: ART.star, alt: '' }))),
+      v.top,
+      n > 0 && h('div', { class: `tiles ${n > 4 ? 'many' : ''}`, style: { '--n': n > 6 ? 4 : n > 4 ? 3 : n } }, v.tiles.map((t) => h('button', {
+        type: 'button', class: `tile ${t.cls ?? ''}`, disabled: !!t.off, 'aria-label': t.cap || v.ask, style: { '--c': t.color },
+        onclick: () => { if (t.to) go(t.to); else { fill(el); send(id, t.act); } },
+      }, h('img', { class: 'pic', src: t.art, alt: '' }), t.cap && h('strong', {}, t.cap), t.sub && h('span', { class: 'sub' }, t.sub), t.badge && h('b', { class: 'count' }, String(t.badge)))))));
+  }
+  layout();
+}
 
-  if (!isMine(id) || seat.auto) {
-    const doing = { bid: '考慮要不要搶旗子', weather: '看天氣', act: '安排人手', helm: '決定要不要重擲', raid: '面對海盜', night: '考慮要不要闖夜潮' }[ph];
-    const mineAuto = session.view.seats.some((x) => x.owner === session.cid && x.auto);
-    fill(el, h('div', { class: 'panel' }, timer, head(`${doing}…`),
-      h('div', { class: 'row' }, button(peek ? '收起' : '看牌桌', () => { peek = !peek; renderAction(); }, 'small ghost'),
-        mineAuto && button('我回來了', () => session.view.seats.filter((x) => x.owner === session.cid && x.auto).forEach((x) => session.send({ t: 'auto', seat: x.id, on: false })), 'small red')),
-      peek && boardTabs()));
-    return;
-  }
-
-  const go = (text, action, cls = 'red', extra) => button(text, () => send(id, action), cls, extra);
-  let body;
-  if (ph === 'bid') {
-    const { high, by } = s.bid;
-    const lastOne = s.bid.queue.length === 1;
-    body = [head(by ? `${nameOf(by)} 喊 ${money(high)}` : '搶領航旗'),
-      h('div', { class: 'wxrow' }, s.forecasts.map((w) => weatherCard(w))),
-      h('div', { class: 'row wrap' }, [1, 3].filter((n) => me.cash >= high + n && !(lastOne && n > 1)).map((n, k) => go(`喊 ${money(high + n)}`, { type: 'bid', amount: high + n }, k ? '' : 'red')), go('不搶', { type: 'pass' }, 'ghost'))];
-  } else if (ph === 'weather') {
-    body = [head('選這個航季的天氣'), h('div', { class: 'cargoes' }, s.ships.map((x) => h('span', {}, goodDot(x.good), SHIPS[x.key].name)), null),
-      h('div', { class: 'wxrow' }, s.forecasts.map((w) => weatherCard(w, { onclick: () => send(id, { type: 'weather', weather: w }) })))];
-  } else if (ph === 'helm') {
-    const { ship: key } = s.helm[0];
-    const x = shipOf(s, key);
-    const to = advance(s.weather, key, x.pos, s.rolls[key], x.boost);
-    body = [head(`${SHIPS[key].name}擲出 ${s.rolls[key]}`),
-      h('p', { class: 'hint' }, to >= GOAL ? '進港！' : `到第 ${to} 格・還差 ${GOAL - to}${s.pirate !== null && to >= s.pirate && to < s.pirate + PIRATE.reach ? '・遇上海盜！' : ''}${s.tide === TIDES ? '・最後一潮' : ''}`),
-      h('div', { class: 'row wrap' }, h('span', { class: 'faces' }, SHIPS[key].die.map((n) => h('i', { class: n === s.rolls[key] ? 'on' : '' }, String(n)))),
-        go('照走', { type: 'keep' }, to >= GOAL ? 'red big' : 'big'), go('重擲', { type: 'reroll' }, to >= GOAL ? '' : 'red big'))];
-  } else if (ph === 'raid') {
-    const { ship: key } = s.raid[0];
-    const win = Math.round(fightChance(s, key) * 100);
-    body = [head(`${SHIPS[key].name}遇上海盜！`),
-      h('p', { class: 'hint' }, `贏：+${raidStakes(s).loot}　輸：−${raidStakes(s).fine}，退 ${PIRATE.push} 格`),
-      h('div', { class: 'row wrap center' }, go(`付錢 −${raidStakes(s).toll}`, { type: 'toll' }, 'big'), go(`迎戰 ${win}%`, { type: 'fight' }, 'red big'))];
-  } else if (ph === 'night') {
-    const { ship: key } = s.night[0];
-    const x = shipOf(s, key);
-    const win = Math.round(dareChance(s, key) * 100);
-    body = [head(`${SHIPS[key].name}只差 ${GOAL - x.pos} 格`),
-      h('p', { class: 'hint' }, `闖：進港照領工錢　失敗：−${NIGHT.fine}`),
-      h('div', { class: 'row wrap center' }, go(`下錨 +${NIGHT.anchor}`, { type: 'anchor' }, 'big'), go(`闖！${win}%`, { type: 'dare' }, 'red big'))];
-  } else if (picking) body = pickPanel(head);
-  else {
-    const foods = me.food.map((f) => h('button', { type: 'button', class: 'food', title: FOODS[f].desc, disabled: s.ate, onclick: () => showFood(id, f) }, h('img', { src: FOOD_ART[f], alt: '' }), h('span', {}, FOODS[f].name)));
-    body = [h('div', { class: 'acthead' }, head([s.extra ? '選兩件事' : '選一件事', s.free ? '・免費' : '']),
-      h('div', { class: 'row' }, foods, go(`打零工 +${money(ODD_PAY)}`, { type: 'odd' }, 'small'))), boardTabs()];
-  }
-  if (!picking) {
-    const bar = h('div', { class: 'helpbar' }, tip(ph === 'act' ? tab : ph), ph === 'act' && !(advice?.id === id && advice.seq === session.seq) ? null : adviceBar(id));
-    if (bar.childElementCount) body.splice(1, 0, bar);
-  }
-  fill(el, h('div', { class: `panel mine ph-${ph}` }, timer, body));
-  document.body.classList.toggle('focus', ph !== 'act');
-  if (compact) layout();
+/** 點問題那一行，看這一步的說明 */
+function explain(info = {}) {
+  if (info.ship) showShip(info.ship);
+  else if (info.good) showGood(info.good);
+  else if (info.post) showPost(info.post);
+  else if (info.shop) dialog(h('div', { class: 'stack' }, h('h2', {}, VENTURES[info.shop].name), h('p', {}, VENTURES[info.shop].desc), h('p', { class: 'note' }, VENTURES[info.shop].note)));
+  else if (info.food) dialog(h('div', { class: 'stack' }, h('h2', {}, FOODS[info.food].name), h('p', {}, FOODS[info.food].desc), h('p', { class: 'note' }, FOODS[info.food].note)));
+  else if (info.pirate) showPirate();
+  else if (info.weather) dialog(h('div', { class: 'stack' }, h('h2', {}, '這季的天氣'), h('p', {}, '搶到旗子的人從這三種選一種，而且先行動。'), shown.forecasts.map(weatherCard)));
+  else showRules();
 }
 
 setInterval(() => {
@@ -854,30 +540,22 @@ setInterval(() => {
 
 /* ---------- 視窗：船、地點、貨物、玩家、結果 ---------- */
 
-function showFood(id, f) {
-  const it = FOODS[f];
-  dialog(h('div', { class: 'stack' }, h('div', { class: 'row' }, h('img', { class: 'token big', src: FOOD_ART[f], alt: '' }), h('div', {}, h('h2', {}, it.name), h('p', { class: 'hint', lang: 'tl' }, it.local))),
-    h('p', {}, it.desc), h('p', { class: 'note' }, it.note), h('p', { class: 'hint' }, '每份點心只能吃一次，去迪維索里亞市集可以補回來。'),
-    h('div', { class: 'row end' }, button('吃掉', () => {
-      closeDialog();
-      if (f === 'salabat') { picking = { kind: 'salabat', id }; renderAction(); } else send(id, { type: 'food', food: f });
-    }, 'red', { disabled: myAct() !== id || shown.ate }))));
-}
-
 function showShip(key) {
   const x = shipOf(shown, key);
   const s = SHIPS[key];
   dialog(h('div', { class: 'stack' }, h('div', {}, h('h2', {}, s.name), h('p', { class: 'hint' }, s.tag)),
     h('div', { class: 'row wrap' }, '骰子', h('span', { class: 'faces' }, s.die.map((n) => h('i', {}, String(n))))),
     h('p', {}, goodDot(x.good), ` 載著${GOODS[x.good].from}來的${GOODS[x.good].name}，`, x.rank !== null ? `第 ${x.rank + 1} 個進港。` : `在第 ${x.pos} 格，${x.pos < BAR ? '還在海灣' : '已經進河'}。`),
-    x.rank === null && seatButtons(x),
+    x.rank === null && shown.weather && shown.settings.odds && h('p', {}, `進港機率 ${Math.round(chance(shown, key) * 100)}%`),
+    x.stakes.length > 0 && h('p', { class: 'hint' }, '合股：', x.stakes.map((q) => `${nameOf(q.by)} ${money(q.amount)}×${q.mult}`).join('、')),
     h('p', { class: 'hint' }, `越晚上船越貴。第一個進港的船員每人多領 ${RANK_BONUS[0]}，第二個多領 ${RANK_BONUS[1]}。`),
     h('p', { class: 'note' }, s.note)));
 }
 
 function showPost(key) {
   const p = POSTS[key];
-  dialog(h('div', { class: 'stack' }, h('h2', {}, p.name), h('p', {}, p.desc), postCard(key), h('p', { class: 'note' }, p.note)));
+  dialog(h('div', { class: 'stack' }, h('h2', {}, p.name), h('p', {}, p.desc), key === 'quiapo' && shown.tide > 0 && h('p', {}, `現在猜中拿 ${money(quiapoPay(shown.tide))}`),
+    shown.posts[key]?.length > 0 && h('p', { class: 'hint' }, `已經在這裡：${shown.posts[key].map((q) => nameOf(q.by)).join('、')}`), h('p', { class: 'note' }, p.note)));
 }
 
 function showGood(g) {
@@ -886,16 +564,12 @@ function showGood(g) {
     h('div', { class: 'bigspark' }, spark(shown.history[g], GOODS[g].color, 300, 90)),
     h('p', {}, h('b', {}, GOODS[g].trait), `・每張股息 ${GOODS[g].div}`),
     h('p', {}, x ? `這季由${SHIPS[x.key].name}載運，進港會漲，沒趕上會跌。` : '這季沒有船載，季末會漲 1。'),
-    marketRow(g), h('p', { class: 'note' }, GOODS[g].note),
+    h('p', { class: 'note' }, GOODS[g].note),
     h('p', {}, '持有：', shown.players.map((p) => `${p.name} ${p.shares[g]}`).join('、'))));
 }
 
 function showPirate() {
   dialog(h('div', { class: 'stack' }, h('h2', {}, '海盜'), h('p', {}, '漲潮後停在紅圈那兩格的船會被攔下，由船上職位最高的人決定付錢或迎戰。空船會被趕退 1 格。每次漲潮後海盜會換位置，颱風天不出海。'), h('p', { class: 'note' }, PIRATE_NOTE)));
-}
-
-function showWeather(w) {
-  dialog(h('div', { class: 'stack' }, weatherCard(w, { big: true }), h('p', { class: 'note' }, WEATHER[w].note)));
 }
 
 function showPlayer(id) {
@@ -907,6 +581,7 @@ function showPlayer(id) {
     h('div', { class: 'row' }, pic(p.token, 'token big'), h('div', {}, h('h2', {}, p.name), h('p', { class: 'hint' }, `現金 ${money(r.cash)}・股票 ${money(r.goods)}・大股東 ${money(r.bonus)}${r.estate ? `・產業 ${money(r.estate)}` : ''}${r.debt ? `・借款 -${money(r.debt)}` : ''}`))),
     h('p', {}, h('b', {}, `目前總資產 ${money(r.total)}`)),
     h('div', { class: 'row wrap' }, Object.keys(GOODS).map((g) => h('span', { class: 'pricebox' }, goodDot(g), h('b', {}, `${p.shares[g]} 張`), majority(shown, g).includes(id) && h('i', { class: 'up' }, '最多')))),
+    Object.keys(p.ventures).length > 0 && h('p', {}, '開的店：', Object.entries(p.ventures).map(([k, n]) => `${VENTURES[k].name}${n > 1 ? '（大）' : ''}`).join('、')),
     h('div', { class: 'row wrap' }, p.food.length ? p.food.map((f) => h('span', { class: 'food' }, h('img', { src: FOOD_ART[f], alt: '' }), FOODS[f].name)) : h('span', { class: 'hint' }, '點心都吃完了')),
     pref && h('div', { class: 'voicepref' },
       h('label', { class: 'field' }, `對方的音量${voice.connected(cid) ? '' : '（語音連接中）'}`,
@@ -918,26 +593,26 @@ function showResult() {
   const s = shown;
   if (!s?.over) return;
   const { winners } = s.over;
-  if (s.kid) {
-    dialog(kidResult(s, { host: isHost(), again: () => { closeDialog(); session.send({ t: 'again' }); }, home: exit }));
-    $('dialog').classList.add('kiddialog');
-    return;
-  }
-  dialog(h('div', { class: 'stack result' },
-    h('h2', {}, `${winners.map(nameOf).join('、')} 獲勝！`),
-    h('ol', {}, ranking(s).map((r) => {
+  const list = ranking(s);
+  const top = Math.max(1, list[0].total);
+  const pad = (cls, art, label, onclick) => h('button', { type: 'button', class: `kidbtn ${cls}`, 'aria-label': label, onclick }, h('img', { src: art, alt: '' }));
+  dialog(h('div', { class: 'result' },
+    h('div', { class: 'podium' }, list.map((r) => {
       const p = playerOf(s, r.id);
-      return h('li', { class: winners.includes(p.id) ? 'on' : '', style: { '--c': p.color } }, pic(p.token), h('span', { class: 'who' }, p.name, h('em', { class: 'title' }, titleOf(s, p.id)), h('small', {}, `現金 ${r.cash}・股票 ${r.goods + r.bonus}${r.estate ? `・產業 ${r.estate}` : ''}${r.debt ? `・借款 -${r.debt}` : ''}`)), h('b', {}, money(r.total)));
+      return h('div', { class: winners.includes(p.id) ? 'win' : '' }, winners.includes(p.id) && h('img', { class: 'crown', src: ART.crown, alt: '第一名' }), face(p, 'big'),
+        h('div', { class: 'pile', 'aria-hidden': 'true' }, Array.from({ length: Math.max(1, Math.round((r.total / top) * 10)) }, () => h('i', { class: 'gold' }))), h('b', {}, String(r.total)));
     })),
-    h('div', { class: 'row center wrap' }, button('看看海灣', closeDialog, 'ghost'),
-      isHost() ? button('再來一局', () => session.send({ t: 'lobby' }), 'red') : h('span', { class: 'hint' }, '等房主開下一局'))));
+    h('div', { class: 'row center' }, pad('small home', ART.home, '回首頁', exit), isHost() && pad('again', ART.again, '再玩一次', () => { closeDialog(); session.send({ t: 'again' }); })),
+    h('details', {}, h('summary', {}, '明細'), h('ol', {}, list.map((r) => h('li', { style: { '--c': playerOf(s, r.id).color } }, h('b', {}, nameOf(r.id)), ` ${titleOf(s, r.id)}`,
+      h('small', {}, `現金 ${r.cash}・股票 ${r.goods + r.bonus}${r.estate ? `・店 ${r.estate}` : ''}${r.debt ? `・借款 −${r.debt}` : ''}`)))))));
 }
 
 function showRules() {
   dialog(h('div', { class: 'stack prose' },
     h('h2', {}, '怎麼玩'),
-    h('div', { class: 'row' }, button('重看提示', () => { try { localStorage.removeItem('wharf.tips'); } catch { /* 沒存過 */ } toast('遊戲中會再一步步提示你'); if (shown) renderAction(); }, 'small')),
-    h('ol', { class: 'steps' }, h('li', {}, h('b', {}, '搶旗'), '得標的人挑天氣、先行動'), h('li', {}, h('b', {}, '選一件事'), '上船、上岸或買股票'), h('li', {}, h('b', {}, '漲潮'), '船擲骰前進，小心海盜'), h('li', {}, h('b', {}, '三次漲潮後'), '進港的船發工錢，股票漲'), h('li', {}, h('b', {}, '最後'), '錢加股票最多的人贏')),
+    h('ol', { class: 'steps' }, h('li', {}, '選一艘船坐上去，或去岸上、買股票。'), h('li', {}, '船自己擲骰子往前跑，小心海盜！'), h('li', {}, '船到碼頭就拿金幣，股票也會漲。'), h('li', {}, '錢加股票最多的人贏。')),
+    h('div', { class: 'fact' }, h('img', { src: ART.star, alt: '', style: { background: 'var(--yellow)' } }), h('p', {}, '不知道選什麼，就按星星，它會幫你選。')),
+    h('div', { class: 'fact' }, h('b', { class: 'plus' }, '＋'), h('p', {}, '點心、合股、開店、借錢、打工和獎盃都在這裡。')),
     h('details', {}, h('summary', {}, '完整規則'),
     h('p', {}, '每個航季有四艘船載著不同的貨，從馬尼拉灣口出發，要在三次漲潮內開進帕西格河，抵達比農多碼頭。你靠買股票、船員工錢、岸上工作和投資賺錢，最後總資產最高的人獲勝。'),
     h('h3', {}, '一個航季'),
@@ -952,11 +627,11 @@ function showRules() {
     h('ul', {}, Object.values(GOODS).map((g) => h('li', {}, h('b', {}, g.name), `：${g.trait}`))),
     h('h3', {}, '海盜'),
     h('p', {}, '第二次漲潮開始，海盜守住紅圈裡的兩格。漲潮後停在那裡的船會被攔下，船上職位最高的人選擇付保護費或迎戰。船員越多勝率越高。每次漲潮，海盜要的錢和戰利品都會變多。'),
-    h('h3', {}, '進階玩法'),
+    h('h3', {}, '投資'),
     h('ul', {}, h('li', {}, h('b', {}, '合股：'), '出錢投資一艘船，倍率在投資當下鎖定，進港拿回倍數獎金，沒進港全賠。'),
-      h('li', {}, h('b', {}, '產業：'), '每間全場只有一間，每季收錢。擴建後收入加倍，結束時拿回一半成本。'),
+      h('li', {}, h('b', {}, '開店：'), '每間全場只有一間，每季收錢。擴建後收入加倍，結束時拿回一半成本。'),
       h('li', {}, h('b', {}, '夜潮：'), `三次漲潮後，離碼頭 ${NIGHT.reach} 格內的船可以再冒險擲一次，或下錨拿 ${NIGHT.anchor}。`),
-      h('li', {}, h('b', {}, '商會委託：'), '每局四項，第一個達成的人拿獎金。')),
+      h('li', {}, h('b', {}, '獎盃：'), '每局四項，第一個達成的人拿獎金。')),
     h('h3', {}, '船員'),
     h('ul', {}, Object.values(ROLES).map((r) => h('li', {}, h('b', {}, `${r.name}（${money(r.cost)}）`), `：${r.desc}`))),
     h('p', {}, `每過一次漲潮，上船要多付 1。船沒進港就領不到錢。頭兩艘進港的船員每人多領 ${RANK_BONUS[0]} 和 ${RANK_BONUS[1]}。`),
@@ -970,14 +645,14 @@ function showRules() {
     h('h3', {}, '最後計分'),
     h('p', {}, `現金加上股票市值。每種股票持有最多的人再領 ${MAJORITY}，平手就平分。每種股票只有 ${SUPPLY} 張。`),
     h('h3', {}, '一起玩'),
-    h('p', {}, '點海灣裡的船和建築可以看說明，也能直接派人過去。按右上角的麥克風就能講話，快捷鍵是 M。斷線的人回到同一個網址就能接著玩，離線時由電腦代打；房主離線時，其他人可以接手主持。'))), { wide: true });
+    h('p', {}, '點海灣裡的船和建築，可以直接派人過去。按右上角的麥克風就能講話，快捷鍵是 M。斷線的人回到同一個網址就能接著玩，離線時由電腦代打；房主離線時，其他人可以接手主持。'))), { wide: true });
 }
 
 function showBook() {
   const list = (title, items) => [h('h3', {}, title), h('dl', {}, items.map((x) => [h('dt', {}, x.name, x.local && h('em', { lang: 'tl' }, ` ${x.local}`)), h('dd', {}, x.note)]))];
   dialog(h('div', { class: 'stack prose' }, h('h2', {}, '馬尼拉小百科'),
     h('p', {}, '遊戲的舞台是十九世紀後半的馬尼拉。1834 年港口正式開放自由貿易，各省的農產沿海運來，再由小船送進帕西格河。'),
-    list('地方', Object.values(POSTS)), list('船', Object.values(SHIPS)), list('貨物', Object.values(GOODS)), list('風和水', Object.values(WEATHER)), list('點心', Object.values(FOODS)), list('產業', Object.values(VENTURES)), h('h3', {}, '海盜'), h('p', {}, PIRATE_NOTE),
+    list('地方', Object.values(POSTS)), list('船', Object.values(SHIPS)), list('貨物', Object.values(GOODS)), list('風和水', Object.values(WEATHER)), list('點心', Object.values(FOODS)), list('店', Object.values(VENTURES)), h('h3', {}, '海盜'), h('p', {}, PIRATE_NOTE),
     h('p', { class: 'hint' }, '河上的西班牙橋連接王城區和比農多，最早的橋 1630 年啟用，1914 年洪水沖壞後拆除，由旁邊的瓊斯橋取代。'),
     h('p', { class: 'hint' }, '規則、數值和航季都是遊戲設計，不是史實。資料來源列在專案的 docs/sources.md。')), { wide: true });
 }
@@ -994,22 +669,17 @@ function renderBar() {
   const ib = (name, label, onclick, cls = '', extra = []) => h('button', { type: 'button', class: `iconbtn ${cls}`, 'aria-label': label, title: label, onclick }, icon(name), extra);
   fill($('bar'),
     voice && session?.online && at !== 'home' && h('button', { type: 'button', id: 'mic', class: `mic ${voice.micOn ? 'on' : ''}`, 'aria-pressed': String(voice.micOn), title: '快捷鍵 M', onclick: toggleMic }, icon(voice.micOn ? 'mic' : 'micoff'), h('span', {}, voice.micOn ? '說話中' : '開麥克風')),
-    at === 'game' && !shown?.kid && ib('chat', '紀錄和聊天', toggleSide, 'sidebtn', unread ? h('b', { class: 'badge' }, String(Math.min(unread, 99))) : []),
-    at === 'game' && (compact || shown?.kid) && ib('menu', '選單', showMenu),
-    ...(at === 'game' && (compact || shown?.kid) ? [] : [at === 'game' && ib('camera', '鏡頭回到原位', () => scene.reframe(), 'opt'),
-    ib('music', isMusicOn() ? '關閉音樂' : '打開音樂', () => { setMusic(!isMusicOn()); renderBar(); }, isMusicOn() ? 'on opt' : 'opt'),
-    ib('book', '馬尼拉小百科', showBook, 'opt'),
-    ib(isMuted() ? 'mute' : 'sound', isMuted() ? '打開音效' : '關閉音效', () => { setMuted(!isMuted()); renderBar(); }),
-    (at !== 'home' || adult || !!cleanCode(location.hash.slice(1))) && ib('help', '怎麼玩', showRules),
-    at === 'game' && ib('exit', '離開', leaveMenu)]));
+    at === 'game'
+      ? ib('menu', '選單', showMenu, '', unread ? h('b', { class: 'badge' }, String(Math.min(unread, 99))) : [])
+      : [ib(isMuted() ? 'mute' : 'sound', isMuted() ? '打開音效' : '關閉音效', () => { setMuted(!isMuted()); hush(); renderBar(); }), ib('help', '怎麼玩', showRules)]);
 }
 
 function showMenu() {
   const it = (ic, text, fn) => button([icon(ic), text], () => { closeDialog(); fn(); }, 'ghost');
-  dialog(h('div', { class: 'stack menu' }, h('h2', {}, '選單'),
-    !shown?.kid && [it('help', '怎麼玩', showRules), it('book', '小百科', showBook)],
+  dialog(h('div', { class: 'stack menu' },
+    it('help', '怎麼玩', showRules), it('chat', `紀錄和聊天${unread ? `（${unread}）` : ''}`, toggleSide), it('book', '小百科', showBook),
     it('music', isMusicOn() ? '關音樂' : '開音樂', () => setMusic(!isMusicOn())),
-    it(isMuted() ? 'mute' : 'sound', isMuted() ? '開音效' : '關音效', () => setMuted(!isMuted())),
+    it(isMuted() ? 'mute' : 'sound', isMuted() ? '開聲音' : '關聲音', () => { setMuted(!isMuted()); hush(); }),
     it('camera', '鏡頭歸位', () => scene.reframe()), it('exit', '離開', leaveMenu)));
 }
 
@@ -1017,7 +687,7 @@ function leaveMenu() {
   dialog(h('div', { class: 'stack' }, h('h2', {}, '要離開嗎？'),
     h('p', {}, session.online ? (isHost() ? '你是房主。離開後，其他人可以按「由我接手」繼續玩。' : '離開後由電腦接手你的角色。') : '離開後這局就不會保留。'),
     h('div', { class: 'row end wrap' }, button('繼續玩', closeDialog, 'ghost'),
-      isHost() && button('結束這局，回集合處', () => { closeDialog(); session.send({ t: 'lobby' }); }),
+      isHost() && button('重新開始', () => { closeDialog(); session.send({ t: 'lobby' }); }),
       button('離開', exit, 'red'))));
 }
 
@@ -1036,11 +706,7 @@ function speakingLoop() {
 addEventListener('keydown', (e) => {
   if (e.target.closest?.('input,select,textarea') || e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
   if (e.key === 'm' || e.key === 'M') toggleMic();
-  if (e.key === 'Escape' && picking) { picking = null; renderAction(); }
-  if (e.key === ' ' && document.body.dataset.screen === 'game' && !$('dialog').open && !e.target.closest?.('button')) {
-    e.preventDefault();
-    $('action').querySelector('.btn.big:not(:disabled)')?.click();
-  }
+  if (e.key === 'Escape' && steps.length > 1 && !$('dialog').open && myTurn()) back();
 });
 
 /* ---------- 紀錄和聊天 ---------- */
@@ -1064,7 +730,7 @@ function addChat(e) {
 
 function notifyChat(e) {
   sfx('chat');
-  if (document.body.dataset.screen === 'game' && getComputedStyle($('side')).visibility === 'visible') return;
+  if (document.body.classList.contains('sideopen')) return;
   if (document.body.dataset.screen === 'game') { unread++; renderBar(); }
   toast(`${e.name}：${e.text}`);
 }
@@ -1084,6 +750,7 @@ $('chat').addEventListener('submit', (e) => {
   $('chat-input').value = '';
 });
 fill($('quick'), QUICK.map((q) => h('button', { type: 'button', class: 'chip', onclick: () => session?.send({ t: 'chat', text: q }) }, q)));
+$('side-x').addEventListener('click', toggleSide);
 
 /* ---------- 斷線 ---------- */
 
@@ -1122,17 +789,15 @@ async function boot() {
   }
   scene.onPick = (p) => {
     if (!shown || document.body.dataset.screen !== 'game') return;
-    if (shown.kid) {
-      if (playing || shown.over || !isMine(actor(shown))) return;
-      if (shown.phase === 'pick' && Object.hasOwn(KID_SHIPS, p.ship)) $('action').querySelectorAll('.kidbtn')[Object.keys(KID_SHIPS).indexOf(p.ship)]?.click();
-      if (shown.phase === 'boo') $('action').querySelector('.kidbtn')?.click();
-      return;
+    // 輪到自己安排時，點船或建築就直接走到那一步
+    if (myTurn() && shown.phase === 'act') {
+      const ok = (at) => view(shown, actor(shown), { at }, go).tiles.find((t) => !t.off && (t.to?.ship ?? t.to?.post) === (p.ship ?? p.post));
+      const t = (p.ship && ok('ship')) || (p.post && ok('shore'));
+      if (t) { steps = [{ at: 'main' }]; go(t.to); return; }
     }
-    if (p.ship && compact && myAct()) { pickedShip = p.ship; tab = 'ship'; picking = null; renderAction(); return; }
     if (p.ship) showShip(p.ship); else if (p.pirate) showPirate(); else showPost(p.post);
   };
   renderHome();
-  renderBar();
   speakingLoop();
   const last = lastSession();
   const invited = cleanCode(location.hash.slice(1));

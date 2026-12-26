@@ -4,8 +4,6 @@
 import { GOODS, ROLES, RANK_BONUS, WEATHER, LOT, SHIPS, GOAL, ODD_PAY, TIDES, STAKES, LOAN, NIGHT, VENTURES } from './data.js';
 import { playerOf, shipOf, simulate, seatCost, postCost, postOpen, freeSeat, left, homeGoods, riseOf, fallOf, fightChance, raidStakes, inReach, quiapoPay, advance, chance, oddsOf, dareChance, canVenture, ventureCost } from './engine.js';
 
-import { kidDecide } from './kid.js';
-
 const RUNS = 160;
 
 /** 期望值：每艘船的進港率、各名次機率，以及每種貨預計漲跌 */
@@ -99,7 +97,6 @@ function options(s, me, f) {
 const strip = ({ ev, ...a }) => a;
 
 export function decide(s, id, rng = Math.random) {
-  if (s.kid) return kidDecide(s, rng);
   const me = playerOf(s, id);
   if (s.phase === 'bid') {
     // 旗子的好處：先挑位置，還能選天氣

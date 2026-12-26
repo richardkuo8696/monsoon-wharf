@@ -7,8 +7,7 @@ import {
   CatmullRomCurve3, CanvasTexture, SRGBColorSpace, HemisphereLight, DirectionalLight, PCFShadowMap, Raycaster, MathUtils, RepeatWrapping,
   Sprite, SpriteMaterial, InstancedMesh, BufferGeometry, Float32BufferAttribute, DoubleSide, OrbitControls,
 } from '../vendor/three.bundle.min.js';
-import { GOAL, BAR, SHIPS, SHIP_KEYS, GOODS, POSTS, VENTURES } from './data.js';
-import { KID_SHIPS } from './kid.js';
+import { GOAL, BAR, SHIPS, SHIP_KEYS, GOODS, VENTURES } from './data.js';
 import { TOKEN_ART } from './art.js';
 import { eventMs } from './timing.js';
 
@@ -27,13 +26,10 @@ function along(pos) {
   const [path, u] = pos <= BAR ? [bayPath, pos / BAR] : [riverPath, (pos - BAR) / (GOAL - BAR)];
   return { p: path.getPointAt(MathUtils.clamp(u, 0, 1)), d: path.getTangentAt(MathUtils.clamp(u, 0, 1)) };
 }
-// 小船長只有三艘船，拉開一點才看得清楚、點得到
-const KID_LANE = { paraw: -1.75, casco: 0, steamer: 1.75 };
-let kidLanes = false;
-const laneWidth = (pos) => MathUtils.lerp(0.98, 0.43, MathUtils.smoothstep(pos, 2, BAR));
+const laneWidth = (pos) => MathUtils.lerp(1.42, 0.46, MathUtils.smoothstep(pos, 2, BAR));
 function shipSpot(key, pos) {
   const { p, d } = along(pos);
-  const lane = kidLanes ? KID_LANE[key] ?? 0 : SHIP_KEYS.indexOf(key) - 1.5;
+  const lane = SHIP_KEYS.indexOf(key) - 1.5;
   const wide = laneWidth(pos);
   return { at: new Vector3(p.x - d.z * lane * wide, 0, p.z + d.x * lane * wide), yaw: Math.atan2(-d.z, d.x) };
 }
@@ -86,20 +82,18 @@ function canvas(w, h, draw) {
 }
 
 /** 永遠面向鏡頭的木牌 */
-function label(text, { bg = '#fbfaf3', fg = '#33241c', size = 0.4, swatch } = {}) {
+function label(text, { bg = '#fbfaf3', fg = '#33241c', size = 0.4 } = {}) {
   const pad = 26;
   const probe = document.createElement('canvas').getContext('2d');
   probe.font = `64px ${FONT}`;
-  const extra = swatch ? 58 : 0;
-  const w = Math.ceil(probe.measureText(text).width) + pad * 2 + extra;
+  const w = Math.ceil(probe.measureText(text).width) + pad * 2;
   const tex = canvas(w, 96, (g) => {
     g.fillStyle = bg;
     g.beginPath(); g.roundRect(2, 2, w - 4, 92, 22); g.fill();
-    if (swatch) { g.fillStyle = swatch; g.beginPath(); g.arc(pad + 18, 48, 21, 0, 7); g.fill(); }
     g.fillStyle = fg;
     g.font = `64px ${FONT}`;
     g.textBaseline = 'middle';
-    g.fillText(text, pad + extra, 51);
+    g.fillText(text, pad, 51);
   });
   const s = new Sprite(new SpriteMaterial({ map: tex, transparent: true, depthTest: false, depthWrite: false }));
   s.scale.set((size * w) / 96, size, 1);
@@ -456,9 +450,8 @@ export class HarborScene {
     mergeStatic(this.world, this.lamps);
     this.buildRoute();
 
-    // 地點牌與可點的範圍
+    // 可點的範圍
     this.pickables = [];
-    this.tags = [];
     this.big = 1;
     this.crowd = new Group();
     this.scene.add(this.crowd);
@@ -467,12 +460,8 @@ export class HarborScene {
       const hit = new Mesh(cyl(1.0, 1.0, 1.4, 12), new MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }));
       hit.position.set(p.at[0], 0.6, p.at[1]);
       hit.userData.pick = { post: key };
-      const tag = label(POSTS[key].name.replace(/(瞭望台|燈塔|船塢|海關|猜船|商行|市集|碼頭)$/, '') || POSTS[key].name, { size: 0.42 });
-      tag.position.set(p.at[0], p.h + 0.35, p.at[1]);
-      tag.userData.pick = { post: key };
-      this.tags.push(tag);
-      this.scene.add(hit, tag);
-      this.pickables.push(hit, tag);
+      this.scene.add(hit);
+      this.pickables.push(hit);
       this.hits[key] = hit;
     }
 
@@ -487,12 +476,10 @@ export class HarborScene {
     pirate.scale.setScalar(1.35);
     const zone = new Mesh(new TorusGeometry(1, 0.035, 6, 48), new MeshBasicMaterial({ color: '#e0412f' }));
     zone.rotation.x = Math.PI / 2;
-    this.pirate = { g: new Group(), body: pirate, zone, tag: label('海盜', { size: 0.42, bg: '#a32218', fg: '#fff' }) };
-    this.pirate.tag.position.y = 2.0;
-    this.pirate.g.add(pirate, zone, this.pirate.tag);
+    this.pirate = { g: new Group(), body: pirate, zone };
+    this.pirate.g.add(pirate, zone);
     this.pirate.g.visible = false;
     this.scene.add(this.pirate.g);
-    this.tags.push(this.pirate.tag);
     const ph2 = new Mesh(box(1.8, 1.6, 1.2), new MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }));
     ph2.position.y = 0.6; ph2.userData.pick = { pirate: true };
     this.pirate.g.add(ph2);
@@ -632,8 +619,7 @@ export class HarborScene {
     const px = (0.42 / (2 * hi * Math.tan(MathUtils.degToRad(this.camera.fov / 2)))) * h;
     this.big = MathUtils.clamp((near ? 17 : 15) / px, 0.6, 2.1);
     this.pirate.g.scale.setScalar(1);
-    this.tags.forEach((s) => this.fitLabel(s));
-    for (const s of Object.values(this.ships)) { if (s.tag) this.fitLabel(s.tag); s.body.scale.setScalar(1.12 * Math.min(1.45, this.big) * (this.kid ? 1.3 : 1)); }
+    for (const s of Object.values(this.ships)) { if (s.tag) this.fitLabel(s.tag); s.body.scale.setScalar(1.12 * Math.min(1.45, this.big) * 1.12); }
     this.moved = false;
     this.aim(near ? 0 : 1);
   }
@@ -764,41 +750,29 @@ export class HarborScene {
     this.idle = !state;
     this.last = state;
     const s = state ?? DEMO;
-    this.kid = !!state?.kid;
-    kidLanes = this.kid;
-    for (const [k, { color }] of Object.entries(KID_SHIPS)) {
-      const ship = this.ships[k];
-      if (this.kid && !ship.spot) {
-        // 船下面的色圈和按鈕同色，不識字也對得起來
-        ship.spot = new Mesh(new CylinderGeometry(0.82, 0.82, 0.02, 40), new MeshBasicMaterial({ color, transparent: true, opacity: 0.85 }));
-        ship.spot.position.y = 0.03;
-        ship.g.add(ship.spot);
-      }
-      if (ship.spot) ship.spot.visible = this.kid;
-    }
-    for (const k of SHIP_KEYS) this.ships[k].g.visible = s.ships.some((x) => x.key === k);
     this.setMood(state?.weather ?? 'dusk');
     const colors = Object.fromEntries(s.players.map((p) => [p.id, p.color]));
     for (const x of s.ships) {
       const ship = this.ships[x.key];
       this.place(x.key, x.pos);
       ship.cargo.color.set(GOODS[x.good].color);
-      const text = x.rank !== null ? `${GOODS[x.good].short} 進港` : `${GOODS[x.good].short} ${x.pos}${this.follow ? '' : `/${GOAL}`}`;
-      const riders = this.kid ? x.seats.map((q) => s.players.find((p) => p.id === q.by)) : [];
-      const look = this.kid ? `kid${riders.map((p) => p.id + p.token).join()}` : state ? text + x.good : '';
+      if (!ship.spot) {
+        // 船下面的色圈、按鈕和股票同色，不識字也對得起來
+        ship.spot = new Mesh(new CylinderGeometry(0.74, 0.74, 0.02, 40), new MeshBasicMaterial({ transparent: true, opacity: 0.85 }));
+        ship.spot.position.y = 0.03;
+        ship.g.add(ship.spot);
+      }
+      ship.spot.visible = !!state;
+      ship.spot.material.color.set(GOODS[x.good].color);
+      const riders = s.players.filter((p) => state && x.seats.some((q) => q.by === p.id));
+      const look = riders.map((p) => p.id + p.token).join();
       if (ship.look !== look) {
         ship.look = look;
         dropSprite(ship.tag);
         ship.tag = null;
-        if (this.kid && riders.length) {
+        if (riders.length) {
           ship.tag = faces(riders);
-          ship.tag.position.y = 2.0;
-          this.fitLabel(ship.tag);
-          ship.g.add(ship.tag);
-        } else if (state && !this.kid) {
-          ship.tag = label(text, { size: 0.4, bg: '#33241c', fg: '#fbfaf3', swatch: GOODS[x.good].color });
-          ship.tag.position.y = 1.45 + (this.follow ? 0 : (SHIP_KEYS.indexOf(x.key) % 2) * 0.4);
-          if (this.follow) ship.tag.center.set(SHIP_KEYS.indexOf(x.key) % 2 ? -0.05 : 1.05, 0.5); // 一左一右，標籤才不會疊在一起
+          ship.tag.position.y = 1.8;
           this.fitLabel(ship.tag);
           ship.g.add(ship.tag);
         }
@@ -816,10 +790,8 @@ export class HarborScene {
     this.buildEstate(s);
     const look = state && this.follow ? state.ships.map((x) => x.pos).join() + state.round : '';
     if (was !== this.idle || look !== this.seen) { this.seen = look; this.reframe(); }
-    for (const t of this.tags) if (t.userData.pick?.post) { const on = !state || Object.hasOwn(state.posts, t.userData.pick.post); this.hits[t.userData.pick.post].visible = on; t.visible = on && !!state && !this.follow; }
-    this.pirate.zone.visible = !this.kid;
-    this.pirate.tag.visible = !this.kid;
-    this.pirate.body.scale.setScalar(this.kid ? 2 : 1.35);
+    for (const [k, hit] of Object.entries(this.hits)) hit.visible = !state || Object.hasOwn(state.posts, k);
+    this.pirate.body.scale.setScalar(1.7);
     this.crowd.clear();
     for (const [key, list] of Object.entries(s.posts)) {
       list.forEach((spot, i) => {
@@ -844,7 +816,6 @@ export class HarborScene {
     p.zone.position.y = 0.05;
     p.body.position.set(d.z * 2.1, 0, -d.x * 2.1);
     p.body.rotation.y = Math.atan2(-d.z, d.x) + 2.6;
-    p.tag.position.set(d.z * 2.1, 2.0, -d.x * 2.1);
   }
 
   /** 蓋好的產業：屋頂和旗子是主人的顏色，擴建後變大 */
@@ -865,10 +836,6 @@ export class HarborScene {
         part(g, roof, p.color, 0, 0.6 * k, 0).scale.set(k * 0.95, 1, k * 0.72);
         part(g, cyl(0.014, 0.014, 0.6, 6), '#5d3a20', 0.3 * k, 0.85 * k, 0);
         part(g, box(0.28, 0.17, 0.015), p.color, 0.3 * k + 0.14, 1.05 * k, 0);
-        const tag = label(VENTURES[v].name, { size: 0.36 });
-        tag.position.y = 1.5 * k;
-        this.fitLabel(tag);
-        g.add(tag);
         g.position.set(x, LAND, z);
         g.userData.venture = v;
         this.estate.add(g);
