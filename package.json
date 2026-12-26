@@ -1,0 +1,13 @@
+{
+  "name": "monsoon-wharf",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "季風碼頭：以十九世紀馬尼拉灣為舞台的原創 3D 港口航運遊戲，可連線、可語音聊天",
+  "license": "MIT",
+  "scripts": {
+    "start": "node tools/serve.js",
+    "test": "node --test test/*.test.js"
+  },
+  "engines": { "node": ">=20" }
+}
