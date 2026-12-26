@@ -8,6 +8,8 @@ import {
   Sprite, SpriteMaterial, InstancedMesh, BufferGeometry, Float32BufferAttribute, DoubleSide, OrbitControls,
 } from '../vendor/three.bundle.min.js';
 import { GOAL, BAR, SHIPS, SHIP_KEYS, GOODS, POSTS, VENTURES } from './data.js';
+import { KID_SHIPS } from './kid.js';
+import { TOKEN_ART } from './art.js';
 import { eventMs } from './timing.js';
 
 const FONT = '"Cactus Classical Serif","Noto Serif TC","Noto Sans TC","PingFang TC","Microsoft JhengHei",serif';
@@ -25,10 +27,13 @@ function along(pos) {
   const [path, u] = pos <= BAR ? [bayPath, pos / BAR] : [riverPath, (pos - BAR) / (GOAL - BAR)];
   return { p: path.getPointAt(MathUtils.clamp(u, 0, 1)), d: path.getTangentAt(MathUtils.clamp(u, 0, 1)) };
 }
+// 小船長只有三艘船，拉開一點才看得清楚、點得到
+const KID_LANE = { paraw: -1.75, casco: 0, steamer: 1.75 };
+let kidLanes = false;
 const laneWidth = (pos) => MathUtils.lerp(0.98, 0.43, MathUtils.smoothstep(pos, 2, BAR));
 function shipSpot(key, pos) {
   const { p, d } = along(pos);
-  const lane = SHIP_KEYS.indexOf(key) - 1.5;
+  const lane = kidLanes ? KID_LANE[key] ?? 0 : SHIP_KEYS.indexOf(key) - 1.5;
   const wide = laneWidth(pos);
   return { at: new Vector3(p.x - d.z * lane * wide, 0, p.z + d.x * lane * wide), yaw: Math.atan2(-d.z, d.x) };
 }
@@ -98,6 +103,23 @@ function label(text, { bg = '#fbfaf3', fg = '#33241c', size = 0.4, swatch } = {}
   });
   const s = new Sprite(new SpriteMaterial({ map: tex, transparent: true, depthTest: false, depthWrite: false }));
   s.scale.set((size * w) / 96, size, 1);
+  s.renderOrder = 10;
+  return s;
+}
+/** 坐在船上的人，用頭像圓牌表示 */
+function faces(players) {
+  const tex = canvas(112 * players.length, 112, () => {});
+  const g = tex.image.getContext('2d');
+  players.forEach((p, i) => {
+    const x = 56 + i * 112;
+    g.fillStyle = '#fff'; g.beginPath(); g.arc(x, 56, 50, 0, 7); g.fill();
+    g.strokeStyle = p.color; g.lineWidth = 9; g.stroke();
+    const img = new Image();
+    img.onload = () => { g.drawImage(img, x - 33, 23, 66, 66); tex.needsUpdate = true; };
+    img.src = TOKEN_ART[p.token];
+  });
+  const s = new Sprite(new SpriteMaterial({ map: tex, transparent: true, depthTest: false, depthWrite: false }));
+  s.scale.set(0.9 * players.length, 0.9, 1);
   s.renderOrder = 10;
   return s;
 }
@@ -611,7 +633,7 @@ export class HarborScene {
     this.big = MathUtils.clamp((near ? 17 : 15) / px, 0.6, 2.1);
     this.pirate.g.scale.setScalar(1);
     this.tags.forEach((s) => this.fitLabel(s));
-    for (const s of Object.values(this.ships)) { if (s.tag) this.fitLabel(s.tag); s.body.scale.setScalar(1.12 * Math.min(1.45, this.big)); }
+    for (const s of Object.values(this.ships)) { if (s.tag) this.fitLabel(s.tag); s.body.scale.setScalar(1.12 * Math.min(1.45, this.big) * (this.kid ? 1.3 : 1)); }
     this.moved = false;
     this.aim(near ? 0 : 1);
   }
@@ -742,6 +764,19 @@ export class HarborScene {
     this.idle = !state;
     this.last = state;
     const s = state ?? DEMO;
+    this.kid = !!state?.kid;
+    kidLanes = this.kid;
+    for (const [k, { color }] of Object.entries(KID_SHIPS)) {
+      const ship = this.ships[k];
+      if (this.kid && !ship.spot) {
+        // 船下面的色圈和按鈕同色，不識字也對得起來
+        ship.spot = new Mesh(new CylinderGeometry(0.82, 0.82, 0.02, 40), new MeshBasicMaterial({ color, transparent: true, opacity: 0.85 }));
+        ship.spot.position.y = 0.03;
+        ship.g.add(ship.spot);
+      }
+      if (ship.spot) ship.spot.visible = this.kid;
+    }
+    for (const k of SHIP_KEYS) this.ships[k].g.visible = s.ships.some((x) => x.key === k);
     this.setMood(state?.weather ?? 'dusk');
     const colors = Object.fromEntries(s.players.map((p) => [p.id, p.color]));
     for (const x of s.ships) {
@@ -749,14 +784,21 @@ export class HarborScene {
       this.place(x.key, x.pos);
       ship.cargo.color.set(GOODS[x.good].color);
       const text = x.rank !== null ? `${GOODS[x.good].short} 進港` : `${GOODS[x.good].short} ${x.pos}${this.follow ? '' : `/${GOAL}`}`;
-      const look = state ? text + x.good : '';
+      const riders = this.kid ? x.seats.map((q) => s.players.find((p) => p.id === q.by)) : [];
+      const look = this.kid ? `kid${riders.map((p) => p.id + p.token).join()}` : state ? text + x.good : '';
       if (ship.look !== look) {
         ship.look = look;
         dropSprite(ship.tag);
         ship.tag = null;
-        if (state) {
+        if (this.kid && riders.length) {
+          ship.tag = faces(riders);
+          ship.tag.position.y = 2.0;
+          this.fitLabel(ship.tag);
+          ship.g.add(ship.tag);
+        } else if (state && !this.kid) {
           ship.tag = label(text, { size: 0.4, bg: '#33241c', fg: '#fbfaf3', swatch: GOODS[x.good].color });
-          ship.tag.position.y = 1.45 + (this.follow ? (SHIP_KEYS.indexOf(x.key) % 2) * 0.55 : (SHIP_KEYS.indexOf(x.key) % 2) * 0.4);
+          ship.tag.position.y = 1.45 + (this.follow ? 0 : (SHIP_KEYS.indexOf(x.key) % 2) * 0.4);
+          if (this.follow) ship.tag.center.set(SHIP_KEYS.indexOf(x.key) % 2 ? -0.05 : 1.05, 0.5); // 一左一右，標籤才不會疊在一起
           this.fitLabel(ship.tag);
           ship.g.add(ship.tag);
         }
@@ -774,7 +816,10 @@ export class HarborScene {
     this.buildEstate(s);
     const look = state && this.follow ? state.ships.map((x) => x.pos).join() + state.round : '';
     if (was !== this.idle || look !== this.seen) { this.seen = look; this.reframe(); }
-    for (const t of this.tags) if (t.userData.pick?.post) { t.visible = !state || Object.hasOwn(state.posts, t.userData.pick.post); this.hits[t.userData.pick.post].visible = t.visible; }
+    for (const t of this.tags) if (t.userData.pick?.post) { const on = !state || Object.hasOwn(state.posts, t.userData.pick.post); this.hits[t.userData.pick.post].visible = on; t.visible = on && !!state && !this.follow; }
+    this.pirate.zone.visible = !this.kid;
+    this.pirate.tag.visible = !this.kid;
+    this.pirate.body.scale.setScalar(this.kid ? 2 : 1.35);
     this.crowd.clear();
     for (const [key, list] of Object.entries(s.posts)) {
       list.forEach((spot, i) => {
@@ -859,6 +904,13 @@ export class HarborScene {
       const { body } = this.pirate;
       const at = body.position.clone();
       return this.tween(ms, (t) => { body.position.set(at.x + Math.sin(t * 40) * 0.12, e.ok && t > 0.6 ? -(t - 0.6) * 3 : 0, at.z); }).then(() => { body.position.copy(at); if (e.ok) this.setPirate(null); });
+    }
+    if (e.t === 'pick') { this.sync({ ...state, phase: 'pick', pirate: null }); return this.cheer(e.ship, ms, 0.6); }
+    if (e.t === 'boo') { this.setPirate(e.pirate); return this.cheer(e.ship, ms, 0.4); }
+    if (e.t === 'scared') {
+      const { body } = this.pirate;
+      const at = body.position.clone();
+      return this.tween(ms, (t) => { body.position.set(at.x, t < 0.3 ? Math.sin(t * 10) * 0.6 : 0.1 - (t - 0.3) * 2.5, at.z); body.rotation.z = t * 1.2; }).then(() => { body.position.copy(at); body.rotation.z = 0; this.setPirate(null); });
     }
     if (e.t === 'raid' || e.t === 'robbed') return Promise.all((e.ships ?? [e.ship]).map((k) => this.cheer(k, ms, 0.4)));
     if (e.t === 'dare') return this.rollDie(e.ship, e.n, ms - 300);

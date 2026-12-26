@@ -21,6 +21,7 @@ export function cleanSettings(raw, base) {
     timer: [0, 30, 60, 90].includes(r.timer) ? r.timer : base.timer,
     odds: typeof r.odds === 'boolean' ? r.odds : base.odds,
     pirates: typeof r.pirates === 'boolean' ? r.pirates : base.pirates,
+    ...(base.kid ? { kid: true } : {}),
     invest: typeof r.invest === 'boolean' ? r.invest : base.invest,
   };
 }
@@ -32,8 +33,8 @@ export class Room {
     this.members = [];
     this.seats = [];
     this.nextSeat = 1;
-    this.mode = 'quick';
-    this.settings = structuredClone(MODES.quick.settings);
+    this.mode = 'kid';
+    this.settings = structuredClone(MODES.kid.settings);
     this.game = null;
     this.seq = 0;
     this.chat = [];
@@ -279,6 +280,13 @@ const HANDLERS = {
     this.game = newGame({ players: order, settings: structuredClone(this.settings) }, this.rng);
     this.seats.forEach((s) => { s.auto = false; s.missed = 0; });
     this.pushGame([{ t: 'start' }, { t: 'round', round: 1 }]);
+  },
+
+  /** 小船長：不回集合處，直接再玩一局 */
+  again(cid) {
+    need(cid === this.host && this.game?.over, '這一局還沒結束');
+    this.game = null;
+    HANDLERS.start.call(this, cid);
   },
 
   lobby(cid) {

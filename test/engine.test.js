@@ -332,3 +332,18 @@ test('拖船、保險、海盜灣和股票抵押', () => {
   while (s.round === 1) { s.ships.forEach((x) => { if (x.rank === null) x.pos = 0; }); ev.push(...act(s, actor(s), s.phase === 'helm' ? { type: 'keep' } : s.phase === 'raid' ? { type: 'toll' } : { type: 'odd' }, () => 0)); if (ev.length > 400) break; }
   assert.equal(ev.find((e) => e.why === 'cover').amount, 7);
 });
+
+test('小船長：選船、擲骰、嚇海盜，每趟大家都有金幣', () => {
+  for (const n of [2, 3, 6]) for (let seed = 1; seed <= 5; seed++) {
+    const rng = seeded(seed);
+    const s = newGame({ players: players(n), settings: MODES.kid.settings }, rng);
+    const all = [];
+    assert.throws(() => act(s, actor(s), { type: 'roll' }, rng), RuleError);
+    assert.throws(() => act(s, actor(s), { type: 'pick', ship: '__proto__' }, rng), RuleError);
+    let k = 0;
+    while (!s.over) { all.push(...act(s, actor(s), decide(s, actor(s), rng), rng)); assert.ok(++k < 200); }
+    assert.ok(all.some((e) => e.t === 'scared'));
+    assert.ok(s.players.every((p) => p.cash >= 3));
+    assert.ok(s.over.winners.length > 0);
+  }
+});

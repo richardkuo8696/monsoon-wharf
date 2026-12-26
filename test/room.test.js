@@ -30,6 +30,7 @@ test('加入、選標記、開始', () => {
 
 test('只能操作自己的角色', () => {
   const { room, errors } = setup();
+  room.handle('h', { t: 'mode', mode: 'quick' });
   room.handle('h', { t: 'start' });
   const id = actor(room.game);
   const owner = room.seats.find((s) => s.id === id).owner;
@@ -86,4 +87,23 @@ test('文字和設定會被清理', () => {
   assert.equal([...cleanText('😀'.repeat(20), 10)].length, 10);
   const s = cleanSettings({ startCash: 1e9, rounds: -3, timer: 7, odds: 'yes' }, MODES.classic.settings);
   assert.deepEqual(s, { rounds: 2, startCash: 60, timer: 60, odds: true, pirates: true, invest: true });
+});
+
+test('預設是小船長，結束後房主可以一鍵再玩', () => {
+  const { room, errors } = setup();
+  room.handle('h', { t: 'start' });
+  assert.equal(room.game.kid, true);
+  room.handle('h', { t: 'again' });
+  assert.equal(errors().length, 1);
+  for (let i = 0; i < 200 && !room.game.over; i++) {
+    const id = actor(room.game);
+    room.handle(room.seats.find((s) => s.id === id).owner, { t: 'act', seat: id, action: { type: { pick: 'pick', roll: 'roll', boo: 'boo' }[room.game.phase], ship: 'casco' } });
+  }
+  assert.ok(room.game.over);
+  room.handle('g', { t: 'again' });
+  assert.ok(room.game.over);
+  room.handle('h', { t: 'again' });
+  assert.equal(room.game.over, null);
+  assert.equal(room.game.round, 1);
+  room.close();
 });

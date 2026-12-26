@@ -628,3 +628,80 @@ button.weather:hover { background: #fff3d6; }
 .compact .stake { gap: 4px; }
 .compact .stake .btn { min-width: 0; padding: 3px 7px; font-size: 13px; }
 .compact .stake strong { font-size: 14px; }
+
+/* 手機的標準玩法：不是在買賣或派人時，先收起股價 */
+.compact.focus #market .ware { display: none; }
+.compact.focus .wx { top: 0; }
+
+/* ---------- 小船長 ---------- */
+
+.kidbtn { display: grid; place-items: center; padding: 0; border: 6px solid #fff; border-radius: 34px; background: var(--c, var(--red)); box-shadow: 0 7px 0 rgb(10 40 46 / .35), 0 14px 30px rgb(10 40 46 / .35); transition: transform .1s; touch-action: manipulation; }
+.kidbtn:active { transform: translateY(5px) scale(.96); }
+.kidbtn img { width: 74%; height: 74%; pointer-events: none; }
+.kidhome { display: grid; justify-items: center; gap: 26px; }
+.kidhome h1 { text-align: center; }
+.kidbtn.play { width: min(58vw, 38vh, 240px); aspect-ratio: 1; border-radius: 50%; animation: beat 1.400s ease-in-out infinite; }
+.kidbtn.family { --c: #2f74d0; width: 104px; height: 84px; }
+.btn.adult { min-height: 44px; background: rgb(244 243 234 / .9); font-size: 15px; }
+@keyframes beat { 50% { transform: scale(1.06); } }
+
+.kid #market, .kid .status, .kid #card { display: none; }
+.kid #hud::before { display: none; }
+.kid #players, .compact.kid #players, .compact.wide.kid #players { left: 10px; right: 66px; top: calc(10px + var(--safe-t)); width: auto; max-height: none; display: flex; justify-content: flex-start; gap: 8px; padding: 4px; background: none; overflow: visible; }
+.compact.wide.kid #bar { left: auto; right: 12px; top: 12px; bottom: auto; }
+.kidp { position: relative; flex: 0 1 auto; display: flex; align-items: center; gap: 5px; padding: 4px 9px 4px 4px; border-radius: 30px; background: rgb(255 255 255 / .92); }
+.kidp.turn { outline: 5px solid var(--yellow); }
+.face { width: 42px; height: 42px; padding: 5px; border: 4px solid var(--c); border-radius: 50%; background: #fff; }
+.face.big { width: 84px; height: 84px; padding: 10px; border-width: 6px; }
+.purse { display: flex; align-items: center; gap: 3px; }
+.kid .purse .cash { font: 700 22px/1 var(--body); }
+.gold { display: inline-block; width: 20px; height: 20px; flex: none; border-radius: 50%; background: radial-gradient(circle at 35% 30%, #fff1b8, #ffb52e 55%, #c97f12); box-shadow: inset 0 0 0 2px #e39a1c; }
+.kid .kidp .delta { right: 6px; bottom: -30px; font: 700 28px/1 var(--body); color: #fff; text-shadow: 0 2px 5px #0a3a40; }
+
+.kid #action, .compact.kid #action { left: 0; right: 0; bottom: calc(18px + var(--safe-b)); width: auto; pointer-events: none; }
+.kidpanel { display: flex; align-items: center; justify-content: center; gap: 12px; width: 100%; min-height: 160px; padding: 0 12px; }
+.kidpanel .kidbtn { pointer-events: auto; animation: hop 1.500s ease-in-out infinite; }
+.kidpanel .boat { flex: 1 1 0; max-width: 150px; aspect-ratio: 1 / 1.150; }
+.kidpanel .boat:nth-child(2) { animation-delay: .2s; }
+.kidpanel .boat:nth-child(3) { animation-delay: .4s; }
+.kidpanel .dice { --c: #ffb52e; width: 160px; height: 160px; }
+.kidpanel .boo { --c: #7b2d8b; width: 170px; height: 170px; border-radius: 50%; animation: shake .5s ease-in-out infinite; }
+@keyframes hop { 50% { transform: translateY(-9px); } }
+@keyframes shake { 25% { transform: rotate(-6deg); } 75% { transform: rotate(6deg); } }
+.thinking { display: flex; align-items: center; gap: 14px; padding: 10px 22px 10px 10px; border-radius: 60px; background: rgb(255 255 255 / .85); }
+.dots { display: flex; gap: 8px; }
+.dots i { width: 14px; height: 14px; border-radius: 50%; background: var(--ink-soft); animation: hop .9s ease-in-out infinite; }
+.dots i:nth-child(2) { animation-delay: .15s; }
+.dots i:nth-child(3) { animation-delay: .3s; }
+.compact.wide.kid #action { left: auto; right: 0; top: auto; bottom: 10px; width: 250px; }
+.compact.wide.kid .kidpanel.three { flex-direction: column; gap: 8px; }
+.compact.wide.kid .kidpanel .boat { flex: none; width: 120px; height: 76px; aspect-ratio: auto; }
+.compact.wide .kidhome { gap: 10px; }
+
+.kiddialog > .x { display: none; }
+.kidend { display: grid; gap: 22px; padding: 26px 0 4px; }
+.podium { display: flex; justify-content: center; align-items: flex-end; gap: 10px; flex-wrap: wrap; }
+.podium > div { position: relative; display: grid; justify-items: center; gap: 8px; width: 82px; }
+.crown { width: 52px; margin-bottom: -20px; z-index: 1; }
+.podium .win .face { box-shadow: 0 0 0 6px var(--yellow); }
+.pile { display: flex; flex-wrap: wrap; justify-content: center; gap: 2px; min-height: 66px; align-content: flex-start; }
+.kidbtn.again { --c: #1c8f4c; width: 112px; height: 112px; border-radius: 50%; animation: beat 1.400s ease-in-out infinite; }
+.kidbtn.home { --c: #e9e2cd; width: 72px; height: 72px; border-radius: 24px; margin-right: 18px; }
+@media (prefers-reduced-motion: reduce) { .kidbtn, .dots i { animation: none !important; } }
+
+.compact .face { width: 34px; height: 34px; padding: 4px; border-width: 3px; }
+.compact .me .face { width: 42px; height: 42px; }
+.compact .face.big { width: 76px; height: 76px; padding: 9px; border-width: 5px; }
+.compact .kidp { gap: 3px; padding: 3px 7px 3px 3px; }
+.compact .kidp .gold { width: 15px; height: 15px; }
+.compact.kid #players { gap: 7px; flex-wrap: wrap; align-items: center; }
+.compact .podium .gold { width: 17px; height: 17px; }
+.compact.wide .kidend { gap: 8px; padding-top: 4px; }
+.compact.wide .podium .face { width: 58px; height: 58px; }
+.compact.wide .crown { width: 38px; margin-bottom: -16px; }
+.compact.wide .pile { min-height: 50px; }
+.compact.wide .kidbtn.again { width: 78px; height: 78px; }
+.compact.wide .kidbtn.home { width: 58px; height: 58px; }
+body.kid:has(#mic) #players { right: 122px !important; }
+.compact .modes { grid-template-columns: 1fr 1fr; }
+.kid #side { display: none !important; }

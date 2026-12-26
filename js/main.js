@@ -16,6 +16,9 @@ import { eventMs } from './timing.js';
 import { describe } from './log.js';
 import { h, fill, icon, money, spark } from './dom.js';
 import { advise } from './bot.js';
+import { KID_ART } from './art.js';
+import { KID_SHIPS } from './kid.js';
+import { kidPlayers, kidPanel, kidResult, say, hush } from './kid-ui.js';
 import { sfx, isMuted, setMuted, isMusicOn, setMusic, playMusic } from './audio.js';
 
 const $ = (id) => document.getElementById(id);
@@ -31,6 +34,7 @@ let playing = false;
 let tab = 'ship'; // 行動面板目前的分頁
 let picking = null; // 還要再選一樣東西的動作，例如猜哪艘船
 let pickedShip = null; // 手機上選中的船
+let adult = false; // 首頁顯示大人的選單
 let lot = 1; // 股市一次買賣幾張
 let advice = null; // 軍師建議
 let peek = false; // 沒輪到自己時也打開面板看船況
@@ -91,6 +95,8 @@ const isCompact = () => innerWidth <= 700 || innerHeight <= 500;
 let compact = isCompact();
 
 function layout() {
+  const kid = document.body.dataset.screen === 'game' && !!shown?.kid;
+  document.body.classList.toggle('kid', kid);
   const w = innerWidth;
   const was = compact;
   compact = isCompact();
@@ -101,7 +107,10 @@ function layout() {
   if (was !== compact && session?.game && shown) renderAll();
   const at = document.body.dataset.screen;
   if (at !== 'game') scene.setInsets(w > 900 ? { left: w * 0.4, right: 0, top: 0, bottom: 0 } : { left: 0, right: 0, top: 0, bottom: innerHeight * 0.55 });
-  else if (compact) {
+  else if (kid) {
+    scene.follow = true;
+    scene.setInsets(compact && w > innerHeight ? { left: 0, right: 250, top: 70, bottom: 0 } : { left: 0, right: 0, top: 84, bottom: 220 });
+  } else if (compact) {
     const p = $('action').firstElementChild?.offsetHeight ?? 200;
     scene.setInsets(w > innerHeight ? { left: 132, right: Math.min(340, w * 0.46) + 8, top: 50, bottom: 0 } : { left: 0, right: 0, top: 142, bottom: Math.min(p + 12, innerHeight * 0.56) });
   } else if (w > 1020) scene.setInsets({ left: 236, right: 310, top: 62, bottom: Math.min(400, innerHeight * 0.45) });
@@ -128,11 +137,21 @@ function renderHome() {
     return begin(kind, { name: n, ...opt });
   };
   // 單機先放兩位電腦，按「開航」就能玩
-  const solo = async () => { if (await go('local')) { session.send({ t: 'addbot' }); session.send({ t: 'addbot' }); } };
+  const solo = async () => { if (await go('local')) { session.send({ t: 'addbot' }); session.send({ t: 'addbot' }); session.send({ t: 'mode', mode: 'quick' }); } };
+  /** 一鍵開始：不用填名字、不用選規則 */
+  const kidPlay = async () => { if (await go('local')) { for (let i = 0; i < 2; i++) session.send({ t: 'addbot' }); session.send({ t: 'start' }); } };
   const join = () => {
     if (code.value.length !== 5) { toast('房號是 5 個英文或數字', true); code.focus(); return; }
     go('guest', { code: code.value });
   };
+  if (!invited && !adult) {
+    fill($('home'), h('div', { class: 'hero kidhome' }, h('h1', {}, '季風碼頭'),
+      h('button', { type: 'button', class: 'kidbtn play', 'aria-label': '開始玩', onclick: kidPlay }, h('img', { src: KID_ART.play, alt: '' })),
+      h('div', { class: 'row center' },
+        h('button', { type: 'button', class: 'kidbtn family', 'aria-label': '和家人一起玩', onclick: () => go('host') }, h('img', { src: KID_ART.family, alt: '' })),
+        button('大人', () => { adult = true; renderHome(); renderBar(); }, 'ghost adult'))));
+    return;
+  }
   fill($('home'),
     h('div', { class: 'hero' },
       h('h1', {}, '季風碼頭'),
@@ -145,7 +164,7 @@ function renderHome() {
             h('div', { class: 'row' }, code, button('加入', join, 'grow'))],
         button('單機玩', solo, 'ghost'),
         last && !invited && button(last.kind === 'local' ? '繼續上次的單機遊戲' : `回到房間 ${last.code}`, () => resume(last), 'ghost')),
-      h('div', { class: 'row links' }, button('怎麼玩', showRules, 'link'), button('馬尼拉小百科', showBook, 'link'))));
+      h('div', { class: 'row links' }, !invited && button('小船長', () => { adult = false; renderHome(); renderBar(); }, 'link'), button('怎麼玩', showRules, 'link'), button('馬尼拉小百科', showBook, 'link'))));
 }
 
 async function begin(kind, opt) {
@@ -226,6 +245,8 @@ function exit() {
   session = null;
   shown = null;
   queue = [];
+  hush();
+  clearTimeout(promptTimer);
   voice?.close();
   voice = null;
   s?.leave();
@@ -314,7 +335,7 @@ function renderLobby() {
         type: 'button', class: `mode ${v.mode === key ? 'on' : ''}`, disabled: !host, 'aria-pressed': String(v.mode === key),
         onclick: () => session.send({ t: 'mode', mode: key }),
       }, h('strong', {}, m.name), h('span', {}, m.desc)))),
-      h('details', { class: 'rules', open: $('lobby').querySelector('details')?.open }, h('summary', {}, '細部規則'),
+      !set.kid && h('details', { class: 'rules', open: $('lobby').querySelector('details')?.open }, h('summary', {}, '細部規則'),
         h('div', { class: 'grid2' },
           select('航季數', set.rounds, [2, 3, 4, 5, 6, 7, 8, 10].map((n) => [n, `${n} 個航季`]), (val) => change({ rounds: Number(val) })),
           select('起始資金', set.startCash, [15, 24, 35, 50].map((n) => [n, money(n)]), (val) => change({ startCash: Number(val) })),
@@ -328,10 +349,10 @@ function renderLobby() {
 /* ---------- 遊戲畫面 ---------- */
 
 function enterGame() {
-  screen('game');
   closeDialog();
   picking = null;
   shown = shown ?? queue[0]?.state;
+  screen('game');
   scene.sync(shown);
   playMusic(true);
   renderAll();
@@ -350,6 +371,7 @@ const LOUD = ['flag', 'weather', 'food', 'seat', 'post', 'buy', 'sell', 'odd', '
 
 /** 依序播放收到的事件，播完才更新成最新狀態 */
 async function pump() {
+  if (queue[0]?.state.kid) { kidPump(); return; }
   if (playing) return;
   playing = true;
   const mine = session;
@@ -389,6 +411,50 @@ async function pump() {
   playing = false;
   if (session !== mine) { if (queue.length) pump(); return; }
   if (session?.game) renderAction();
+}
+
+/** 小船長：一步一步慢慢演，配上語音 */
+async function kidPump() {
+  if (playing) return;
+  playing = true;
+  const mine = session;
+  while (queue.length && session === mine) {
+    const { state, events } = queue.shift();
+    const rush = document.hidden || queue.length > 2;
+    if (shown?.over && !state.over) { closeDialog(); shown = state; layout(); scene.sync(state); renderPlayers(); }
+    renderAction();
+    const cash = Object.fromEntries((shown ?? state).players.map((p) => [p.id, p.cash]));
+    // 一趟結束時，演出要用這一趟的船，不能先跳到下一趟
+    for (const e of events) {
+      if (session !== mine || !session.game || rush) break;
+      sfx({ pick: 'step', boo: 'jail', scared: 'cheer' }[e.t] ?? SFX[e.t]);
+      if (e.t === 'boo') say('boo');
+      if (e.t === 'scared') say('scared');
+      if (e.t === 'arrive') { say(events.some((x) => x.t === 'gain' && isMine(x.id) && x.amount > 1) ? 'win' : 'done'); celebrate(36); }
+      if (e.t === 'gain') { cash[e.id] += e.amount; const row = $('players').querySelector(`[data-id="${e.id}"]`); if (row) { row.querySelector('.cash').textContent = cash[e.id]; row.append(h('span', { class: 'delta up', onanimationend: (x) => x.target.remove() }, `+${e.amount}`)); } }
+      if (e.t === 'round' && e.round > 1) await wait(700);
+      await Promise.all([scene.play(e, state), wait(e.t === 'turn' || e.t === 'over' ? 0 : eventMs(e))]);
+    }
+    if (session !== mine || !session.game) break;
+    shown = state;
+    scene.sync(state);
+    renderPlayers();
+    if (state.over) { say('over'); celebrate(60); showResult(); }
+  }
+  playing = false;
+  if (session !== mine) { if (queue.length) pump(); return; }
+  if (session?.game) { renderAction(); prompt(); }
+}
+
+/** 輪到小朋友時用說的，太久沒動就再說一次 */
+let promptTimer;
+function prompt() {
+  clearTimeout(promptTimer);
+  if (!shown?.kid || shown.over || playing || !session?.game) return;
+  const id = actor(shown);
+  if (!isMine(id)) return;
+  say(shown.phase);
+  promptTimer = setTimeout(prompt, 9000);
 }
 
 /** 灑金幣慶祝 */
@@ -447,6 +513,7 @@ function markTurn(id) {
 function renderPlayers() {
   if (!shown || !session?.view) return;
   const el = $('players');
+  if (shown.kid) { fill(el, kidPlayers(shown, isMine)); return; }
   const v = session.view;
   const turn = actor(shown);
   const watchers = v.members.filter((m) => m.online && !v.seats.some((s) => s.owner === m.cid));
@@ -481,6 +548,7 @@ function goalLine({ key, by }) {
 
 function renderMarket() {
   if (!shown) return;
+  if (shown.kid) { fill($('market')); return; }
   const me = focusPlayer();
   fill($('market'),
     shown.weather && h('button', { type: 'button', class: `wx ${shown.weather}`, onclick: () => showWeather(shown.weather) }, WEATHER[shown.weather].name),
@@ -698,6 +766,12 @@ function pickPanel(head) {
 function renderAction() {
   const el = $('action');
   if (!session?.game || !shown) return;
+  if (shown.kid) {
+    el.classList.remove('wait');
+    const id = actor(shown);
+    fill(el, shown.over ? h('div', { class: 'kidpanel' }) : kidPanel(shown, { mine: isMine(id), busy: playing, send: (seat, action) => { clearTimeout(promptTimer); hush(); fill(el, h('div', { class: 'kidpanel' })); send(seat, action); } }));
+    return;
+  }
   if (playing) { el.classList.add('wait'); el.querySelectorAll('button').forEach((b) => { b.disabled = true; }); return; }
   el.classList.remove('wait');
   const s = shown;
@@ -729,7 +803,7 @@ function renderAction() {
     const lastOne = s.bid.queue.length === 1;
     body = [head(by ? `${nameOf(by)} 喊 ${money(high)}` : '搶領航旗'),
       h('div', { class: 'wxrow' }, s.forecasts.map((w) => weatherCard(w))),
-      h('div', { class: 'row wrap' }, [1, 2, 3, 5].filter((n) => me.cash >= high + n && !(lastOne && n > 1)).map((n, k) => go(`喊 ${money(high + n)}`, { type: 'bid', amount: high + n }, k ? '' : 'red')), go('不搶', { type: 'pass' }, 'ghost'))];
+      h('div', { class: 'row wrap' }, [1, 3].filter((n) => me.cash >= high + n && !(lastOne && n > 1)).map((n, k) => go(`喊 ${money(high + n)}`, { type: 'bid', amount: high + n }, k ? '' : 'red')), go('不搶', { type: 'pass' }, 'ghost'))];
   } else if (ph === 'weather') {
     body = [head('選這個航季的天氣'), h('div', { class: 'cargoes' }, s.ships.map((x) => h('span', {}, goodDot(x.good), SHIPS[x.key].name)), null),
       h('div', { class: 'wxrow' }, s.forecasts.map((w) => weatherCard(w, { onclick: () => send(id, { type: 'weather', weather: w }) })))];
@@ -765,6 +839,7 @@ function renderAction() {
     if (bar.childElementCount) body.splice(1, 0, bar);
   }
   fill(el, h('div', { class: `panel mine ph-${ph}` }, timer, body));
+  document.body.classList.toggle('focus', ph !== 'act');
   if (compact) layout();
 }
 
@@ -843,6 +918,11 @@ function showResult() {
   const s = shown;
   if (!s?.over) return;
   const { winners } = s.over;
+  if (s.kid) {
+    dialog(kidResult(s, { host: isHost(), again: () => { closeDialog(); session.send({ t: 'again' }); }, home: exit }));
+    $('dialog').classList.add('kiddialog');
+    return;
+  }
   dialog(h('div', { class: 'stack result' },
     h('h2', {}, `${winners.map(nameOf).join('、')} 獲勝！`),
     h('ol', {}, ranking(s).map((r) => {
@@ -914,20 +994,20 @@ function renderBar() {
   const ib = (name, label, onclick, cls = '', extra = []) => h('button', { type: 'button', class: `iconbtn ${cls}`, 'aria-label': label, title: label, onclick }, icon(name), extra);
   fill($('bar'),
     voice && session?.online && at !== 'home' && h('button', { type: 'button', id: 'mic', class: `mic ${voice.micOn ? 'on' : ''}`, 'aria-pressed': String(voice.micOn), title: '快捷鍵 M', onclick: toggleMic }, icon(voice.micOn ? 'mic' : 'micoff'), h('span', {}, voice.micOn ? '說話中' : '開麥克風')),
-    at === 'game' && ib('chat', '紀錄和聊天', toggleSide, 'sidebtn', unread ? h('b', { class: 'badge' }, String(Math.min(unread, 99))) : []),
-    at === 'game' && compact && ib('menu', '選單', showMenu),
-    ...(at === 'game' && compact ? [] : [at === 'game' && ib('camera', '鏡頭回到原位', () => scene.reframe(), 'opt'),
+    at === 'game' && !shown?.kid && ib('chat', '紀錄和聊天', toggleSide, 'sidebtn', unread ? h('b', { class: 'badge' }, String(Math.min(unread, 99))) : []),
+    at === 'game' && (compact || shown?.kid) && ib('menu', '選單', showMenu),
+    ...(at === 'game' && (compact || shown?.kid) ? [] : [at === 'game' && ib('camera', '鏡頭回到原位', () => scene.reframe(), 'opt'),
     ib('music', isMusicOn() ? '關閉音樂' : '打開音樂', () => { setMusic(!isMusicOn()); renderBar(); }, isMusicOn() ? 'on opt' : 'opt'),
     ib('book', '馬尼拉小百科', showBook, 'opt'),
     ib(isMuted() ? 'mute' : 'sound', isMuted() ? '打開音效' : '關閉音效', () => { setMuted(!isMuted()); renderBar(); }),
-    ib('help', '怎麼玩', showRules),
+    (at !== 'home' || adult || !!cleanCode(location.hash.slice(1))) && ib('help', '怎麼玩', showRules),
     at === 'game' && ib('exit', '離開', leaveMenu)]));
 }
 
 function showMenu() {
   const it = (ic, text, fn) => button([icon(ic), text], () => { closeDialog(); fn(); }, 'ghost');
   dialog(h('div', { class: 'stack menu' }, h('h2', {}, '選單'),
-    it('help', '怎麼玩', showRules), it('book', '小百科', showBook),
+    !shown?.kid && [it('help', '怎麼玩', showRules), it('book', '小百科', showBook)],
     it('music', isMusicOn() ? '關音樂' : '開音樂', () => setMusic(!isMusicOn())),
     it(isMuted() ? 'mute' : 'sound', isMuted() ? '開音效' : '關音效', () => setMuted(!isMuted())),
     it('camera', '鏡頭歸位', () => scene.reframe()), it('exit', '離開', leaveMenu)));
@@ -1042,6 +1122,12 @@ async function boot() {
   }
   scene.onPick = (p) => {
     if (!shown || document.body.dataset.screen !== 'game') return;
+    if (shown.kid) {
+      if (playing || shown.over || !isMine(actor(shown))) return;
+      if (shown.phase === 'pick' && Object.hasOwn(KID_SHIPS, p.ship)) $('action').querySelectorAll('.kidbtn')[Object.keys(KID_SHIPS).indexOf(p.ship)]?.click();
+      if (shown.phase === 'boo') $('action').querySelector('.kidbtn')?.click();
+      return;
+    }
     if (p.ship && compact && myAct()) { pickedShip = p.ship; tab = 'ship'; picking = null; renderAction(); return; }
     if (p.ship) showShip(p.ship); else if (p.pirate) showPirate(); else showPost(p.post);
   };

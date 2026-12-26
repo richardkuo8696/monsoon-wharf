@@ -74,6 +74,7 @@ export const TOKENS = {
 export const COLORS = ['#d8432f', '#2f7fd0', '#e0a100', '#2f9e5b', '#8d4fc0', '#e0699b'];
 
 export const MODES = {
+  kid: { name: '小船長', desc: '不識字也能玩', settings: { rounds: 3, startCash: 24, timer: 0, odds: false, invest: false, kid: true } },
   quick: { name: '快速', desc: '', settings: { rounds: 4, startCash: 24, timer: 60, odds: true } },
   classic: { name: '標準', desc: '5 個航季，大約 30 分鐘', settings: { rounds: 5, startCash: 24, timer: 60, odds: true } },
   long: { name: '長途', desc: '7 季・進階規則', settings: { rounds: 7, startCash: 24, timer: 90, odds: true } },
