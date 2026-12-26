@@ -32,8 +32,8 @@ export class Room {
     this.members = [];
     this.seats = [];
     this.nextSeat = 1;
-    this.mode = 'classic';
-    this.settings = structuredClone(MODES.classic.settings);
+    this.mode = 'quick';
+    this.settings = structuredClone(MODES.quick.settings);
     this.game = null;
     this.seq = 0;
     this.chat = [];
@@ -179,8 +179,8 @@ export class Room {
     const later = (ms, fn) => this.timers.push(setTimeout(fn, ms));
     const play = () => this.apply(id, decide(this.game, id, this.rng));
 
-    if (seat.bot || seat.auto) later(anim + 700, play);
-    else if (!owner?.online) later(Math.max(anim + 700, (owner?.offlineAt ?? 0) + OFFLINE_GRACE - Date.now()), play);
+    if (seat.bot || seat.auto) later(anim + 350, play);
+    else if (!owner?.online) later(Math.max(anim + 350, (owner?.offlineAt ?? 0) + OFFLINE_GRACE - Date.now()), play);
     else if (this.settings.timer) {
       const ms = anim + this.settings.timer * 1000;
       this.deadline = Date.now() + ms;

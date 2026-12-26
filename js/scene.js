@@ -35,6 +35,9 @@ function shipSpot(key, pos) {
 
 /** 每個岸上工作的位置：at 是建築中心，stand 是人站的地方 */
 const PLACES = {
+  tug: { at: [6.0, -1.9], stand: [6.1, -1.45], h: 0.8 },
+  cover: { at: [11.4, 2.0], stand: [11.0, 1.5], h: 1.0 },
+  cove: { at: [-6.4, -5.2], stand: [-6.5, -4.6], h: 1.35 },
   corregidor: { at: [-8.7, 0.1], stand: [-8.0, 0.75], h: 1.9 },
   farola: { at: [1.75, -1.75], stand: [2.3, -1.35], h: 1.75 },
   cavite: { at: [-2.6, 4.75], stand: [-1.6, 4.25], h: 1.1 },
@@ -251,6 +254,40 @@ function church(g, x, z, k = 1, tower = 8) {
   part(g, new ConeGeometry(0.11 * k, 0.2 * k, tower), '#a5402b', x + 0.44 * k, LAND + 1.06 * k, z);
 }
 
+/** 把不會動的零件按材質併成少數幾個網格，手機畫起來快很多 */
+function mergeStatic(root, keep = []) {
+  root.updateMatrixWorld(true);
+  const inverse = root.matrixWorld.clone().invert();
+  const groups = new Map();
+  root.traverse((m) => {
+    if (!m.isMesh || m.isInstancedMesh || keep.includes(m) || Array.isArray(m.material)) return;
+    for (let p = m; p && p !== root; p = p.parent) if (keep.includes(p)) return;
+    const k = `${m.material.uuid}${m.castShadow}${m.receiveShadow}`;
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(m);
+  });
+  for (const list of groups.values()) {
+    if (list.length < 2) continue;
+    const data = { position: [], normal: [], uv: [] };
+    for (const m of list) {
+      const geo = (m.geometry.index ? m.geometry.toNonIndexed() : m.geometry.clone()).applyMatrix4(new Matrix4().multiplyMatrices(inverse, m.matrixWorld));
+      const n = geo.attributes.position.count;
+      for (const key of ['position', 'normal']) for (const v of geo.attributes[key].array) data[key].push(v);
+      const { uv } = geo.attributes;
+      for (let i = 0; i < n * 2; i++) data.uv.push(uv ? uv.array[i] : 0);
+      m.removeFromParent();
+    }
+    const geo = new BufferGeometry();
+    geo.setAttribute('position', new Float32BufferAttribute(data.position, 3));
+    geo.setAttribute('normal', new Float32BufferAttribute(data.normal, 3));
+    geo.setAttribute('uv', new Float32BufferAttribute(data.uv, 2));
+    const one = new Mesh(geo, list[0].material);
+    one.castShadow = list[0].castShadow;
+    one.receiveShadow = list[0].receiveShadow;
+    root.add(one);
+  }
+}
+
 function buildWorld(root) {
   const north = [];
   const south = [];
@@ -295,8 +332,10 @@ function buildWorld(root) {
     part(root, box(L, 0.3, 0.16), '#a99a80', (x + a) / 2, LAND + 0.15, (z + b) / 2, { r: [0, -Math.atan2(b - z, a - x), 0] });
     part(root, cyl(0.24, 0.3, 0.34, 5), '#998a71', x, LAND + 0.17, z);
   });
+  part(root, cyl(0.03, 0.04, 1.2, 6), '#2b2220', -6.4, 0.7, -5.2);
+  part(root, box(0.5, 0.3, 0.02), '#1d1512', -6.12, 1.12, -5.2);
   church(root, 4.6, 3.45, 1.15, 4);
-  houses(root, [[3.2, 3.0], [3.1, 3.7], [3.6, 4.35, 0.6], [4.4, 4.35, 0.6], [5.3, 4.2, 0.6], [5.7, 3.5, 0.4, 0.5], [3.8, 2.75, 0.5], [5.6, 2.8, 0.55],
+  houses(root, [[6.0, -1.95, 0.4], [11.4, 2.05, 0.7], [-5.9, -5.7, 0.5], [3.2, 3.0], [3.1, 3.7], [3.6, 4.35, 0.6], [4.4, 4.35, 0.6], [5.3, 4.2, 0.6], [5.7, 3.5, 0.4, 0.5], [3.8, 2.75, 0.5], [5.6, 2.8, 0.55],
     [6.2, -2.4], [6.2, -3.1], [6.9, -3.8, 0.6], [7.8, -3.9, 0.6], [8.7, -3.6, 0.5], [8.8, -2.8, 0.5], [6.1, -4.0], [5.3, -4.5, 0.6], [3.2, -4.6, 0.6], [2.4, -3.6, 0.45], [2.4, -2.8, 0.45],
     [9.7, -2.9, 0.5], [11.4, -3.0, 0.5], [10.6, -3.4, 0.6], [11.7, -1.9, 0.4], [11.8, 3.2, 0.4], [7.5, 4.6, 0.5], [10.8, 4.9, 0.5]]);
   // 比農多教堂的八角塔、奎阿坡教堂
@@ -350,8 +389,10 @@ export class HarborScene {
     this.canvas = el;
     this.anims = new Set();
     this.insets = { left: 0, right: 0, top: 0, bottom: 0 };
+    this.lite = matchMedia('(pointer: coarse)').matches; // 手機、平板：省一點
+    this.follow = false; // 小螢幕上鏡頭跟著船跑
     const r = new WebGLRenderer({ canvas: el, antialias: true, powerPreference: 'high-performance' });
-    r.setPixelRatio(Math.min(2, devicePixelRatio || 1));
+    r.setPixelRatio(Math.min(this.lite ? 1.75 : 2, devicePixelRatio || 1));
     r.shadowMap.enabled = true;
     r.shadowMap.type = PCFShadowMap;
     this.renderer = r;
@@ -363,7 +404,7 @@ export class HarborScene {
     this.sun = new DirectionalLight(MOOD.dusk.sun, MOOD.dusk.power);
     this.sun.position.set(-9, 13, 5);
     this.sun.castShadow = true;
-    this.sun.shadow.mapSize.set(2048, 2048);
+    this.sun.shadow.mapSize.set(this.lite ? 1024 : 2048, this.lite ? 1024 : 2048);
     Object.assign(this.sun.shadow.camera, { left: -13, right: 14, top: 10, bottom: -10, near: 1, far: 40 });
     this.sun.shadow.bias = -0.0006;
     this.sun.shadow.normalBias = 0.03;
@@ -390,6 +431,7 @@ export class HarborScene {
     this.world = new Group();
     this.scene.add(this.world);
     this.lamps = buildWorld(this.world);
+    mergeStatic(this.world, this.lamps);
     this.buildRoute();
 
     // 地點牌與可點的範圍
@@ -403,7 +445,7 @@ export class HarborScene {
       const hit = new Mesh(cyl(1.0, 1.0, 1.4, 12), new MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }));
       hit.position.set(p.at[0], 0.6, p.at[1]);
       hit.userData.pick = { post: key };
-      const tag = label(POSTS[key].name.replace(/(瞭望台|燈塔|船塢|海關|猜船|商行|市集)$/, '') || POSTS[key].name, { size: 0.42 });
+      const tag = label(POSTS[key].name.replace(/(瞭望台|燈塔|船塢|海關|猜船|商行|市集|碼頭)$/, '') || POSTS[key].name, { size: 0.42 });
       tag.position.set(p.at[0], p.h + 0.35, p.at[1]);
       tag.userData.pick = { post: key };
       this.tags.push(tag);
@@ -455,7 +497,8 @@ export class HarborScene {
     this.setMood('dusk', true);
     this.resize();
     new ResizeObserver(() => this.resize()).observe(el.parentElement);
-    r.setAnimationLoop((t) => this.frame(t));
+    r.shadowMap.autoUpdate = false;
+    r.setAnimationLoop((t) => this.tick(t));
   }
 
   buildRoute() {
@@ -510,11 +553,9 @@ export class HarborScene {
   resize() {
     const { clientWidth: w, clientHeight: h } = this.canvas.parentElement;
     if (!w || !h) return;
+    const same = this.size?.[0] === w && this.size[1] === h;
     this.size = [w, h];
-    this.renderer.setSize(w, h, false);
-    this.camera.aspect = w / h;
-    const { left, right, top, bottom } = this.insets;
-    this.camera.setViewOffset(w, h, (right - left) / 2, (bottom - top) / 2, w, h);
+    if (!same) { this.renderer.setSize(w, h, false); this.camera.aspect = w / h; this.cam = null; }
     this.reframe();
   }
 
@@ -522,6 +563,21 @@ export class HarborScene {
   fitLabel(s) {
     s.userData.base ??= s.scale.clone();
     s.scale.copy(s.userData.base).multiplyScalar(this.big);
+  }
+
+  /** 小螢幕只框住船和碼頭之間正在發生的那一段 */
+  focus() {
+    const afloat = (this.last?.ships ?? []).filter((x) => x.rank === null).map((x) => x.pos);
+    if (!afloat.length) afloat.push(GOAL - 2);
+    let hi = Math.min(GOAL, Math.max(...afloat) + 4);
+    let lo = Math.max(0, Math.min(...afloat) - 1);
+    if (hi - lo < 8) { lo = Math.max(0, hi - 8); hi = Math.min(GOAL, lo + 8); }
+    const pts = [];
+    for (let k = lo; k <= hi; k += 1) {
+      const { p, d } = along(k);
+      for (const side of [-2.1, 2.1]) pts.push([p.x - d.z * side, side < 0 ? 1.5 : 0, p.z + d.x * side]);
+    }
+    return pts;
   }
 
   /** 讓整個海灣剛好塞進沒有被面板蓋住的區域 */
@@ -533,7 +589,10 @@ export class HarborScene {
     const tall = freeH > freeW * 1.05; // 手機直拿：從灣口往城裡看，航道變成由下往上
     this.view = (tall ? new Vector3(-0.62, 1, 0) : new Vector3(-0.1, 0.98, 0.8)).normalize();
     const box3 = tall ? [[-9.8, 0, -2.6], [-9.8, 0, 4.4], [11.3, 0.9, -3.4], [11.3, 0.9, 3.4], [-2.8, 0, 5.2], [4, 0.6, -3.9], [4, 0.6, 4.6]] : [[-9.9, 0.9, -1.4], [-9.6, 0, 4.3], [11.6, 0.9, -3.2], [11.4, 0.3, 2.6], [4, 1, -4.6], [-2.6, 0, 5.4], [5, 0, 4.9]];
-    const pts = box3.map((p) => new Vector3(...p));
+    const near = this.follow && !this.idle;
+    const pts = (near ? this.focus() : box3).map((p) => new Vector3(...p));
+    const mid = (k) => (Math.min(...pts.map((p) => p[k])) + Math.max(...pts.map((p) => p[k]))) / 2;
+    this.home = near ? new Vector3(mid('x'), 0, mid('z')) : new Vector3(0.9, 0, -0.1);
     const cam = new PerspectiveCamera(this.camera.fov, w / h, 0.1, 500);
     const fits = (d) => {
       cam.position.copy(this.view).multiplyScalar(d).add(this.home);
@@ -546,15 +605,31 @@ export class HarborScene {
     this.controls.maxDistance = hi * 1.25;
     this.scene.fog.near = hi * 1.25;
     this.scene.fog.far = hi * 3;
-    this.controls.target.copy(this.home);
-    this.camera.position.copy(this.view).multiplyScalar(hi).add(this.home);
     this.dist = hi;
     // 牌子在畫面上至少約 15 像素高
     const px = (0.42 / (2 * hi * Math.tan(MathUtils.degToRad(this.camera.fov / 2)))) * h;
-    this.big = MathUtils.clamp(15 / px, 1, 2.1);
+    this.big = MathUtils.clamp((near ? 17 : 15) / px, 0.6, 2.1);
+    this.pirate.g.scale.setScalar(1);
     this.tags.forEach((s) => this.fitLabel(s));
     for (const s of Object.values(this.ships)) { if (s.tag) this.fitLabel(s.tag); s.body.scale.setScalar(1.12 * Math.min(1.45, this.big)); }
     this.moved = false;
+    this.aim(near ? 0 : 1);
+  }
+
+  /** 把鏡頭往目標移一步，k 是比例，1 代表直接到位 */
+  aim(k) {
+    const { left, right, top, bottom } = this.insets;
+    const to = { home: this.home, view: this.view, dist: this.dist, ox: (right - left) / 2, oy: (bottom - top) / 2 };
+    const c = this.cam;
+    if (!c || k >= 1) this.cam = { ...to, home: to.home.clone(), view: to.view.clone() };
+    else {
+      c.home.lerp(to.home, k); c.view.lerp(to.view, k).normalize();
+      for (const n of ['dist', 'ox', 'oy']) c[n] += (to[n] - c[n]) * k;
+    }
+    const now = this.cam;
+    this.controls.target.copy(now.home);
+    this.camera.position.copy(now.view).multiplyScalar(now.dist).add(now.home);
+    this.camera.setViewOffset(...this.size, now.ox, now.oy, ...this.size);
     this.camera.updateProjectionMatrix();
     this.controls.update();
   }
@@ -574,6 +649,26 @@ export class HarborScene {
       a.timer = setTimeout(a.done, ms + 60);
       this.anims.add(a);
     });
+  }
+
+  /** 手機上：沒有動畫時降到約 30 張，畫不動時自動降解析度 */
+  tick(time) {
+    const busy = this.anims.size > 0 || this.touching;
+    if (this.lite && !busy && time - (this.drawn ?? 0) < 30) return;
+    const gap = time - (this.drawn ?? time);
+    this.drawn = time;
+    if (busy && gap > 0 && gap < 400) {
+      this.pace = (this.pace ?? 16) * 0.95 + gap * 0.05;
+      this.count = (this.count ?? 0) + 1;
+      if (this.count > 45 && this.pace > 30) {
+        this.count = 0;
+        const ratio = this.renderer.getPixelRatio();
+        if (ratio > 1) this.renderer.setPixelRatio(Math.max(1, ratio - 0.35));
+        else this.sun.castShadow = false;
+      }
+    }
+    if (busy || time - (this.shaded ?? -1e4) > 400) { this.renderer.shadowMap.needsUpdate = true; this.shaded = time; }
+    this.frame(time);
   }
 
   frame(time) {
@@ -605,6 +700,7 @@ export class HarborScene {
       }
       this.rain.instanceMatrix.needsUpdate = true;
     }
+    if (!this.idle && !this.moved && this.cam) this.aim(this.follow ? 1 - Math.exp(-dt * 3.5) : 1);
     if (this.idle && !this.moved) {
       const off = this.view.clone().applyAxisAngle(UP, Math.sin(time / 11000) * 0.16);
       this.camera.position.copy(off.multiplyScalar(this.dist)).add(this.home);
@@ -634,14 +730,17 @@ export class HarborScene {
       if (e.pointerType !== 'mouse' || e.buttons) return;
       this.canvas.style.cursor = !this.idle && find(e) ? 'pointer' : 'grab';
     });
-    this.controls.addEventListener('start', () => { this.moved = true; });
+    this.controls.addEventListener('start', () => { this.moved = true; this.touching = true; });
+    this.controls.addEventListener('end', () => { this.touching = false; });
   }
 
   /* ---------- 擺場面 ---------- */
 
   /** 傳 null 代表不在遊戲中，擺首頁的展示 */
   sync(state) {
+    const was = this.idle;
     this.idle = !state;
+    this.last = state;
     const s = state ?? DEMO;
     this.setMood(state?.weather ?? 'dusk');
     const colors = Object.fromEntries(s.players.map((p) => [p.id, p.color]));
@@ -649,7 +748,7 @@ export class HarborScene {
       const ship = this.ships[x.key];
       this.place(x.key, x.pos);
       ship.cargo.color.set(GOODS[x.good].color);
-      const text = x.rank !== null ? `${GOODS[x.good].short} 進港` : `${GOODS[x.good].short} ${x.pos}${this.size?.[0] < 700 ? '' : `/${GOAL}`}`;
+      const text = x.rank !== null ? `${GOODS[x.good].short} 進港` : `${GOODS[x.good].short} ${x.pos}${this.follow ? '' : `/${GOAL}`}`;
       const look = state ? text + x.good : '';
       if (ship.look !== look) {
         ship.look = look;
@@ -657,7 +756,7 @@ export class HarborScene {
         ship.tag = null;
         if (state) {
           ship.tag = label(text, { size: 0.4, bg: '#33241c', fg: '#fbfaf3', swatch: GOODS[x.good].color });
-          ship.tag.position.y = 1.45 + (this.size?.[0] < 700 ? SHIP_KEYS.indexOf(x.key) * 0.62 : (SHIP_KEYS.indexOf(x.key) % 2) * 0.4);
+          ship.tag.position.y = 1.45 + (this.follow ? (SHIP_KEYS.indexOf(x.key) % 2) * 0.55 : (SHIP_KEYS.indexOf(x.key) % 2) * 0.4);
           this.fitLabel(ship.tag);
           ship.g.add(ship.tag);
         }
@@ -673,6 +772,9 @@ export class HarborScene {
     }
     this.setPirate(s.pirate);
     this.buildEstate(s);
+    const look = state && this.follow ? state.ships.map((x) => x.pos).join() + state.round : '';
+    if (was !== this.idle || look !== this.seen) { this.seen = look; this.reframe(); }
+    for (const t of this.tags) if (t.userData.pick?.post) { t.visible = !state || Object.hasOwn(state.posts, t.userData.pick.post); this.hits[t.userData.pick.post].visible = t.visible; }
     this.crowd.clear();
     for (const [key, list] of Object.entries(s.posts)) {
       list.forEach((spot, i) => {

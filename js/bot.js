@@ -1,8 +1,8 @@
 // 電腦玩家：先把這個航季隨機模擬很多次，再估算每件事的期望收入，挑最划算的。
 // 線上玩家斷線或超時時也由它代打。
 
-import { GOODS, ROLES, RANK_BONUS, WEATHER, PIRATE, LOT, SHIPS, GOAL, ODD_PAY, TIDES, STAKES, LOAN, NIGHT, VENTURES } from './data.js';
-import { playerOf, shipOf, simulate, seatCost, postCost, postOpen, freeSeat, left, homeGoods, riseOf, fallOf, fightChance, inReach, quiapoPay, advance, chance, oddsOf, dareChance, canVenture, ventureCost } from './engine.js';
+import { GOODS, ROLES, RANK_BONUS, WEATHER, LOT, SHIPS, GOAL, ODD_PAY, TIDES, STAKES, LOAN, NIGHT, VENTURES } from './data.js';
+import { playerOf, shipOf, simulate, seatCost, postCost, postOpen, freeSeat, left, homeGoods, riseOf, fallOf, fightChance, raidStakes, inReach, quiapoPay, advance, chance, oddsOf, dareChance, canVenture, ventureCost } from './engine.js';
 
 const RUNS = 160;
 
@@ -49,13 +49,33 @@ function options(s, me, f) {
     for (const x of s.ships) list.push({ type: 'post', post: 'quiapo', ship: x.key, ev: f.rank[x.key][0] * quiapoPay(s.tide) - postCost(s, 'quiapo') });
   }
   if (postOpen(s, 'divisoria')) list.push({ type: 'post', post: 'divisoria', ev: me.food.length < 3 ? 2 + Math.min(3, (s.settings.rounds - s.round) * 1.5 + (TIDES - s.tide)) : 4 });
+  const afloat = s.ships.filter((x) => x.rank === null);
+  const crewOn = (x) => x.seats.filter((q) => q.by === me.id);
+  if (postOpen(s, 'cove') && postCost(s, 'cove') <= me.cash) {
+    const hit = s.pirate === null ? 0 : afloat.reduce((n, x) => n + SHIPS[x.key].die.filter((r) => inReach(s, advance(s.weather, x.key, x.pos, r, x.boost))).length / 6, 0);
+    list.push({ type: 'post', post: 'cove', ev: 4 * (hit + (TIDES - s.tide) * 0.4) - postCost(s, 'cove') });
+  }
+  if (postOpen(s, 'cover') && postCost(s, 'cover') <= me.cash && !s.posts.cover.some((q) => q.by === me.id)) {
+    list.push({ type: 'post', post: 'cover', ev: afloat.filter((x) => crewOn(x).length).reduce((n, x) => n + 7 * (1 - f.arrive[x.key]), 0) - postCost(s, 'cover') });
+  }
+  if (postOpen(s, 'tug') && postCost(s, 'tug') <= me.cash) {
+    for (const x of afloat) {
+      const now = chance(s, x.key);
+      const worth = crewOn(x).reduce((n, q) => n + ROLES[q.role].pay + 1, 0) + me.shares[x.good] * 4 - s.posts.cavite.filter((q) => q.by === me.id).length * 5;
+      for (const dir of [1, -1]) {
+        const then = chance({ ...s, ships: [{ ...x, boost: x.boost + 2 * dir }] }, x.key);
+        list.push({ type: 'post', post: 'tug', ship: x.key, dir, ev: (then - now) * worth - postCost(s, 'tug') });
+      }
+    }
+  }
   for (const g of Object.keys(GOODS)) {
     const cost = s.prices[g];
     const cheap = Math.max(1, cost - 1);
     const worth = value(g) - cost;
     if (left(s, g) >= LOT && postOpen(s, 'binondo') && me.cash >= cheap * LOT + 4) list.push({ type: 'post', post: 'binondo', good: g, ev: (value(g) - cheap) * LOT * 0.9 });
     for (let n = 1; n <= LOT; n++) if (left(s, g) >= n && me.cash >= cost * n + 5) list.push({ type: 'buy', good: g, n, ev: worth * n * 0.9 });
-    for (let n = 1; n <= Math.min(LOT, me.shares[g]); n++) list.push({ type: 'sell', good: g, n, ev: -worth * n + (me.cash < 6 ? 2 : 0) - 0.5 });
+    const spare = Object.values(me.shares).reduce((n, k) => n + k, 0) - me.loans; // 抵押中的不能賣
+    for (let n = 1; n <= Math.min(LOT, me.shares[g], spare); n++) list.push({ type: 'sell', good: g, n, ev: -worth * n + (me.cash < 6 ? 2 : 0) - 0.5 });
   }
   if (s.settings.invest) {
     for (const x of s.ships) {
@@ -108,7 +128,8 @@ export function decide(s, id, rng = Math.random) {
   }
   if (s.phase === 'raid') {
     const p = fightChance(s, s.raid[0].ship);
-    return { type: p * PIRATE.loot - (1 - p) * (PIRATE.fine + 5) > -PIRATE.toll + 0.5 ? 'fight' : 'toll' };
+    const { toll, loot, fine } = raidStakes(s);
+    return { type: p * loot - (1 - p) * (fine + 5) > -toll + 0.5 ? 'fight' : 'toll' };
   }
   if (s.phase === 'night') {
     const { ship: key } = s.night[0];
@@ -118,7 +139,7 @@ export function decide(s, id, rng = Math.random) {
     const win = ROLES.helm.pay + (RANK_BONUS[s.landed] ?? 0) + me.shares[ship.good] * 3 + (stake ? stake.amount * stake.mult : 0);
     return { type: p * win - (1 - p) * NIGHT.fine > NIGHT.anchor ? 'dare' : 'anchor' };
   }
-  if (s.settings.invest && !me.loans && me.cash < 7 && s.round < s.settings.rounds) return { type: 'loan' };
+  if (!me.loans && Object.values(me.shares).some(Boolean) && me.cash < 7 && s.round < s.settings.rounds) return { type: 'loan' };
   if (me.loans && me.cash >= LOAN.cash + 18) return { type: 'repay' };
   const f = forecast(s, rng);
   const list = options(s, me, f).map((o) => ({ ...o, ev: o.ev + rng() * 0.9 })).sort((a, b) => b.ev - a.ev);

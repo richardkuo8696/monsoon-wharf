@@ -4,7 +4,7 @@ import { GOODS, SHIPS, ROLES, POSTS, WEATHER, FOODS, VENTURES, GOALS } from './d
 import { money } from './dom.js';
 
 const ships = (l) => l.map((k) => SHIPS[k].name).join('、');
-const WHY = { farola: '燈塔費', corregidor: '瞭望費', cavite: '修船費', aduana: '關稅', quiapo: '猜中頭名', stake: '合股分紅', loot: '戰利品', anchor: '下錨費', ...Object.fromEntries(Object.entries(VENTURES).map(([k, v]) => [k, `${v.name}收入`])) };
+const WHY = { farola: '燈塔費', corregidor: '瞭望費', cavite: '修船費', aduana: '關稅', cover: '保險金', cove: '海盜分贓', quiapo: '猜中頭名', stake: '合股分紅', loot: '戰利品', anchor: '下錨費', ...Object.fromEntries(Object.entries(VENTURES).map(([k, v]) => [k, `${v.name}收入`])) };
 
 export function describe(e, name) {
   switch (e.t) {
@@ -17,6 +17,9 @@ export function describe(e, name) {
     case 'seat': return `${name(e.id)} 到${SHIPS[e.ship].name}當${ROLES[e.role].name}`;
     case 'post':
       if (e.post === 'quiapo') return `${name(e.id)} 猜${SHIPS[e.ship].name}最先進港`;
+      if (e.post === 'tug') return `${name(e.id)} 把${SHIPS[e.ship].name}${e.dir > 0 ? '往前拖' : '拖住'}`;
+      if (e.post === 'cover') return `${name(e.id)} 買了保險`;
+      if (e.post === 'cove') return `${name(e.id)} 投靠海盜！`;
       if (e.post === 'binondo') return `${name(e.id)} 在比農多買了 3 張${GOODS[e.good].name}股票`;
       if (e.post === 'divisoria') return `${name(e.id)} 逛市集領 ${money(e.gain)}${e.food ? `，補回${FOODS[e.food].name}` : ''}`;
       return `${name(e.id)} 去${POSTS[e.post].name}`;

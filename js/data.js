@@ -24,8 +24,8 @@ export const GOODS = {
 export const SHIPS = {
   paraw: { name: '帕勞帆船', die: [1, 2, 4, 5, 6, 7], start: 3, sail: true, tag: '忽快忽慢', note: '兩側有竹製平衡桿的帆船，不用沉重的龍骨，又輕又快。現在伊洛伊洛每年還有帕勞帆船賽。' },
   guilalo: { name: '吉拉洛', die: [2, 3, 4, 4, 5, 6], start: 4, sail: true, tag: '速度中等', note: '他加祿人的大型平衡桿船，掛兩面編織大帆。十八、十九世紀常在馬尼拉和甲米地之間載客運貨。' },
-  casco: { name: '卡斯科駁船', die: [3, 3, 4, 4, 4, 5], start: 4, flat: true, tag: '平底，不怕沙洲', note: '方頭平底的大駁船，船伕站在兩側平台撐篙。帕西格河和內湖最常見，也幫停在海灣的大船接駁貨物。' },
-  steamer: { name: '小蒸汽船', die: [3, 4, 4, 4, 5, 5], start: 4, tag: '不靠風，很穩', note: '十九世紀蒸汽船加入馬尼拉灣，常拖著一長串卡斯科駁船前進。' },
+  casco: { name: '卡斯科駁船', die: [3, 4, 4, 4, 4, 5], start: 3, flat: true, tag: '平底，不怕沙洲', note: '方頭平底的大駁船，船伕站在兩側平台撐篙。帕西格河和內湖最常見，也幫停在海灣的大船接駁貨物。' },
+  steamer: { name: '小蒸汽船', die: [3, 4, 4, 5, 5, 5], start: 3, tag: '不靠風，很穩', note: '十九世紀蒸汽船加入馬尼拉灣，常拖著一長串卡斯科駁船前進。' },
 };
 export const SHIP_KEYS = Object.keys(SHIPS);
 
@@ -49,6 +49,9 @@ export const WEATHER = {
 };
 
 export const POSTS = {
+  tug: { name: '拖船碼頭', cost: 3, slots: 1, desc: '選一艘船，下次漲潮多走 2 格，或拖住牠少走 2 格。', note: '十九世紀的蒸汽小船常在馬尼拉灣拖著一長串駁船。這個碼頭是遊戲設定。' },
+  cover: { name: '保險行', cost: 2, slots: 6, desc: '季末你有派人的船，每艘沒進港賠你 7。', note: '替自己的船員買個保障。這間商行是遊戲設定。' },
+  cove: { name: '海盜灣', cost: 3, slots: 1, from: 2, desc: '第二次漲潮起才能去。之後海盜每攔下一艘船，你分到 4。', note: '投靠海盜，盼別人的船被攔下。這個海灣是遊戲設定。' },
   corregidor: { name: '科雷希多瞭望台', cost: 5, slots: 1, desc: '每次漲潮後，還在海灣的船每艘給你 2。', note: '馬尼拉灣出入口的小島，山頂燈塔 1853 年啟用，引導船隻進灣。' },
   farola: { name: '法羅拉燈塔', cost: 3, slots: 1, desc: '之後每有一艘船開進河口，領 2。', note: '帕西格河北岸堤防上的燈塔，1846 年 9 月 1 日首次點亮。原塔 1992 年拆除重建。' },
   cavite: { name: '甲米地船塢', cost: 3, slots: 1, desc: '航季結束時，每艘沒進港的船給你 5。', note: '十七世紀初就在這裡建造西班牙大帆船。水夠深，所以長期當馬尼拉的外港。' },
@@ -71,15 +74,15 @@ export const TOKENS = {
 export const COLORS = ['#d8432f', '#2f7fd0', '#e0a100', '#2f9e5b', '#8d4fc0', '#e0699b'];
 
 export const MODES = {
+  quick: { name: '快速', desc: '', settings: { rounds: 4, startCash: 24, timer: 60, odds: true } },
   classic: { name: '標準', desc: '5 個航季，大約 30 分鐘', settings: { rounds: 5, startCash: 24, timer: 60, odds: true } },
-  quick: { name: '快速', desc: '3 個航季，大約 15 分鐘', settings: { rounds: 3, startCash: 24, timer: 60, odds: true } },
-  long: { name: '長途', desc: '7 個航季，貨價起伏更大', settings: { rounds: 7, startCash: 24, timer: 90, odds: true } },
+  long: { name: '長途', desc: '7 季・進階規則', settings: { rounds: 7, startCash: 24, timer: 90, odds: true } },
 };
 
 /* ---------- 投資玩法 ---------- */
 
 export const STAKES = [4, 8, 12];
-export const LOAN = { cash: 12, interest: 2, max: 2 };
+export const LOAN = { cash: 10, interest: 2, max: 2 };
 export const NIGHT = { reach: 7, anchor: 3, fine: 4 }; // 離碼頭 7 格內才能闖夜潮
 
 /** 每間產業全場只有一間。擴建後收入加倍，結束時可拿回一半成本 */
@@ -110,13 +113,28 @@ export const GOALS = {
 Object.assign(MODES.classic.settings, { invest: true });
 Object.assign(MODES.long.settings, { invest: true });
 Object.assign(MODES.quick.settings, { invest: false });
-MODES.quick.name = '入門';
-MODES.quick.desc = '3 個航季，不含投資，適合第一次玩';
-MODES.classic.desc = '5 個航季，合股、產業、夜潮全開';
+MODES.quick.name = '標準';
+MODES.quick.desc = '4 季・約 20 分';
+MODES.classic.name = '進階';
+MODES.classic.desc = '5 季・合股、產業、委託';
 
 /* ---------- 海盜 ---------- */
 
 // 每次漲潮前，海盜船停在海灣裡看得見的位置，守住兩格。船停在那兩格就會被攔下。
-export const PIRATE = { from: 4, to: 7, reach: 2, toll: 3, loot: 6, share: 2, fine: 3, push: 3, drift: 1, need: 5 };
+export const PIRATE = { from: 8, to: 13, reach: 2, toll: [2, 3, 5], loot: [5, 7, 11], share: 2, fine: [2, 3, 5], push: 3, drift: 1, need: 5 };
 export const PIRATE_NOTE = '1574 年，海盜林鳳率領約六十多艘船攻打馬尼拉，燒了教堂後退走。十八、十九世紀，海上劫掠仍讓菲律賓沿海的商船和村鎮提心吊膽。';
 for (const m of Object.values(MODES)) m.settings.pirates = true;
+
+/* ---------- 牌面上的短說明 ---------- */
+
+const brief = (table, texts) => { for (const [k, v] of Object.entries(texts)) table[k].brief = v; };
+brief(WEATHER, { amihan: '帆船 +1', habagat: '海灣 −1\n河 +2', bagyo: '第 2 潮\n海灣退 3', hightide: '沒有沙洲\n河 +1', calm: '帆船 −1', fiesta: '河 −1\n工錢 +2', harvest: '進港股價 +1', lantern: '擲 1、2\n都算 3' });
+brief(POSTS, { corregidor: '每潮，海灣每艘 +2', farola: '每艘進河 +2', cavite: '每艘沒進港 +5', aduana: '每艘進港 +2', quiapo: '猜第一名', binondo: '買 3 張，各 −1', divisoria: '+2，補點心' });
+brief(POSTS, { tug: '一艘船 ±2 格', cover: '我的船沒進港 +7', cove: '海盜攔一艘 +4' });
+brief(VENTURES, { inn: '每季 +3', rope: '每艘帆船進港 +2', toll: '每艘進河 +1', yard: '每艘沒進港 +2', bank: '每 8 元 +1', depot: '每種滿 3 張 +2' });
+brief(FOODS, { salabat: '一艘船 +2 格', taho: '多做一件事', pancit: '這次免費' });
+brief(GOODS, { abaca: '跌得少', sugar: '普通', tobacco: '股息 2', coffee: '漲得多・沒股息', silk: '大漲大跌', indigo: '普通' });
+/** 岸上工作押的是哪一邊 */
+export const BETS = { farola: '押成功', aduana: '押成功', quiapo: '押成功', cavite: '押失敗', corregidor: '押失敗', cover: '押失敗', cove: '押失敗' };
+/** 只在進階玩法開放的地方 */
+export const EXTRA_POSTS = ['corregidor', 'divisoria'];

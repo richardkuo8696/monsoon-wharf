@@ -2,11 +2,11 @@
 
 import {
   GOODS, SHIPS, SHIP_KEYS, ROLES, POSTS, WEATHER, FOODS, TOKENS, MODES, MAX_PLAYERS, GOAL, BAR, TIDES, ODD_PAY, RANK_BONUS, SUPPLY, MAJORITY,
-  STAKES, LOAN, NIGHT, VENTURES, GOALS, PIRATE, PIRATE_NOTE, LOT,
+  STAKES, LOAN, NIGHT, VENTURES, GOALS, PIRATE, PIRATE_NOTE, BETS, LOT,
 } from './data.js';
 import {
-  actor, phase, playerOf, shipOf, seatCost, postCost, postOpen, quiapoPay, left, chance, advance, ranking, score, majority, homeGoods,
-  oddsOf, dareChance, fightChance, canVenture, ventureCost, ownerOf, titleOf,
+  actor, phase, playerOf, shipOf, seatCost, postCost, postOpen, quiapoPay, left, chance, advance, ranking, score, majority,
+  oddsOf, raidStakes, dareChance, fightChance, canVenture, ventureCost, ownerOf, titleOf,
 } from './engine.js';
 import { Session, lastSession, cleanCode } from './session.js';
 import { Voice } from './voice.js';
@@ -30,6 +30,7 @@ let queue = [];
 let playing = false;
 let tab = 'ship'; // 行動面板目前的分頁
 let picking = null; // 還要再選一樣東西的動作，例如猜哪艘船
+let pickedShip = null; // 手機上選中的船
 let lot = 1; // 股市一次買賣幾張
 let advice = null; // 軍師建議
 let peek = false; // 沒輪到自己時也打開面板看船況
@@ -45,7 +46,26 @@ const memberOf = (cid) => session?.view?.members.find((m) => m.cid === cid);
 const seatOf = (id) => session?.view?.seats.find((s) => s.id === id);
 const isMine = (id) => seatOf(id)?.owner === session?.cid;
 const isHost = () => session?.view?.host === session?.cid;
-const screen = (name) => { document.body.dataset.screen = name; layout(); };
+const screen = (name) => {
+  document.body.dataset.screen = name;
+  // 手機的返回鍵先問要不要離開，不會直接關掉遊戲
+  if (name === 'game' && !history.state?.game) history.pushState({ game: 1 }, '');
+  keepAwake();
+  layout();
+};
+/** 遊戲中不讓手機自動關螢幕，房主關螢幕大家都會斷線 */
+let awake = null;
+async function keepAwake() {
+  try {
+    if (document.body.dataset.screen === 'home') { await awake?.release(); awake = null; } else if (!document.hidden && (!awake || awake.released)) awake = await navigator.wakeLock?.request('screen');
+  } catch { /* 省電模式會拒絕，不影響遊戲 */ }
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) keepAwake(); });
+addEventListener('popstate', () => {
+  if (document.body.dataset.screen !== 'game') return;
+  history.pushState({ game: 1 }, '');
+  if ($('dialog').open) closeDialog(); else if (document.body.classList.contains('sideopen')) toggleSide(); else leaveMenu();
+});
 const pic = (token, cls = 'token') => h('img', { class: cls, src: TOKEN_ART[token] ?? '', alt: TOKENS[token]?.name ?? '' });
 
 function toast(text, bad = false) {
@@ -57,7 +77,8 @@ function toast(text, bad = false) {
 function dialog(content, { wide = false, onclose } = {}) {
   const d = $('dialog');
   d.className = wide ? 'wide' : '';
-  d.onclose = () => { d.replaceChildren(); d.dataset.kind = ''; onclose?.(); };
+  d.onclose = () => { if (d.open) return; // 關掉後馬上又開了新視窗
+    d.replaceChildren(); d.dataset.kind = ''; onclose?.(); };
   fill(d, h('button', { type: 'button', class: 'x', 'aria-label': '關閉', onclick: () => d.close() }, icon('close')), content);
   if (!d.open) d.showModal();
   return d;
@@ -65,12 +86,25 @@ function dialog(content, { wide = false, onclose } = {}) {
 const closeDialog = () => { if ($('dialog').open) $('dialog').close(); };
 $('dialog').addEventListener('click', (e) => { if (e.target === $('dialog')) closeDialog(); });
 
+/** 手機：直拿或橫拿都算 */
+const isCompact = () => innerWidth <= 700 || innerHeight <= 500;
+let compact = isCompact();
+
 function layout() {
-  if (!scene) return;
   const w = innerWidth;
+  const was = compact;
+  compact = isCompact();
+  document.body.classList.toggle('compact', compact);
+  document.body.classList.toggle('wide', compact && w > innerHeight);
+  if (!scene) return;
+  scene.follow = compact;
+  if (was !== compact && session?.game && shown) renderAll();
   const at = document.body.dataset.screen;
   if (at !== 'game') scene.setInsets(w > 900 ? { left: w * 0.4, right: 0, top: 0, bottom: 0 } : { left: 0, right: 0, top: 0, bottom: innerHeight * 0.55 });
-  else if (w > 1020) scene.setInsets({ left: 236, right: 310, top: 62, bottom: Math.min(400, innerHeight * 0.45) });
+  else if (compact) {
+    const p = $('action').firstElementChild?.offsetHeight ?? 200;
+    scene.setInsets(w > innerHeight ? { left: 132, right: Math.min(340, w * 0.46) + 8, top: 50, bottom: 0 } : { left: 0, right: 0, top: 142, bottom: Math.min(p + 12, innerHeight * 0.56) });
+  } else if (w > 1020) scene.setInsets({ left: 236, right: 310, top: 62, bottom: Math.min(400, innerHeight * 0.45) });
   else if (w > innerHeight) scene.setInsets({ left: 170, right: 320, top: 44, bottom: 0 });
   else scene.setInsets({ left: 0, right: 0, top: 170, bottom: innerHeight * 0.47 });
 }
@@ -102,14 +136,14 @@ function renderHome() {
   fill($('home'),
     h('div', { class: 'hero' },
       h('h1', {}, '季風碼頭'),
-      h('p', { class: 'lead' }, '馬尼拉灣的風一轉向，貨船就要出發。搶位子、賭潮水、買股票，看誰最會做買賣。'),
+      h('p', { class: 'lead' }, '買股票、搶船位、鬥海盜'),
       h('form', { class: 'ticket stack', onsubmit: (e) => { e.preventDefault(); if (invited) join(); else go('host'); } },
         h('label', { for: 'name' }, '你的名字'), name,
         invited
           ? [h('button', { class: 'btn red big', type: 'submit' }, `加入房間 ${invited}`), h('div', { hidden: true }, code)]
           : [h('button', { class: 'btn red big', type: 'submit' }, '開房間，找朋友玩'),
             h('div', { class: 'row' }, code, button('加入', join, 'grow'))],
-        button('單機玩：同機輪流或打電腦', solo, 'ghost'),
+        button('單機玩', solo, 'ghost'),
         last && !invited && button(last.kind === 'local' ? '繼續上次的單機遊戲' : `回到房間 ${last.code}`, () => resume(last), 'ghost')),
       h('div', { class: 'row links' }, button('怎麼玩', showRules, 'link'), button('馬尼拉小百科', showBook, 'link'))));
 }
@@ -285,7 +319,7 @@ function renderLobby() {
           select('航季數', set.rounds, [2, 3, 4, 5, 6, 7, 8, 10].map((n) => [n, `${n} 個航季`]), (val) => change({ rounds: Number(val) })),
           select('起始資金', set.startCash, [15, 24, 35, 50].map((n) => [n, money(n)]), (val) => change({ startCash: Number(val) })),
           select('思考時間', set.timer, [[0, '不限時'], [30, '30 秒'], [60, '60 秒'], [90, '90 秒']], (val) => change({ timer: Number(val) }))),
-        h('div', { class: 'checks' }, toggle('顯示每艘船的進港機率', 'odds'), toggle('海盜', 'pirates'), toggle('投資、夜潮和商會委託', 'invest'))),
+        h('div', { class: 'checks' }, toggle('顯示每艘船的進港機率', 'odds'), toggle('海盜', 'pirates'), toggle('進階：合股、產業、夜潮、委託', 'invest'))),
       host
         ? h('div', { class: 'startrow' }, button('開航！', () => session.send({ t: 'start' }), 'red big', { disabled: v.seats.length < 2 }), v.seats.length < 2 && h('p', { class: 'hint' }, '至少要兩位玩家，加一位電腦也可以。'))
         : h('p', { class: 'hint center' }, '等房主按下開航…')));
@@ -396,7 +430,7 @@ const goodDot = (g) => h('span', { class: 'good', style: { '--g': GOODS[g].color
 function weatherCard(key, { big = false, onclick } = {}) {
   const w = WEATHER[key];
   return h(onclick ? 'button' : 'div', { ...(onclick ? { type: 'button', onclick } : {}), class: `weather ${key} ${big ? 'big' : ''}` },
-    h('strong', {}, w.name), h('em', { lang: 'tl' }, w.local), h('span', {}, w.desc));
+    h('strong', {}, w.name), h('span', {}, w.brief));
 }
 
 /** 畫面上以誰的角度顯示持有張數：輪到自己時看自己，否則看自己的第一個角色 */
@@ -450,7 +484,7 @@ function renderMarket() {
   const me = focusPlayer();
   fill($('market'),
     shown.weather && h('button', { type: 'button', class: `wx ${shown.weather}`, onclick: () => showWeather(shown.weather) }, WEATHER[shown.weather].name),
-    Object.keys(GOODS).map((g) => h('button', { type: 'button', class: 'ware', 'aria-label': `${GOODS[g].name}，價格 ${shown.prices[g]}，持有 ${me?.shares[g] ?? 0} 張`, onclick: () => showGood(g) },
+    Object.keys(GOODS).map((g) => h('button', { type: 'button', class: `ware ${me?.shares[g] ? 'own' : ''}`, 'aria-label': `${GOODS[g].name}，價格 ${shown.prices[g]}，持有 ${me?.shares[g] ?? 0} 張`, onclick: () => showGood(g) },
       goodDot(g), h('span', { class: 'gname' }, GOODS[g].name), h('b', {}, money(shown.prices[g])), me && h('small', {}, `${me.shares[g]} 張`))));
 }
 
@@ -472,7 +506,7 @@ function seatButtons(x) {
     if (q.by) { const p = playerOf(shown, q.by); return h('span', { class: 'crew', style: { '--c': p.color }, title: `${p.name}（${r.name}）` }, pic(p.token), r.name); }
     const cost = shown.phase === 'act' ? seatCost(shown, q.role) : r.cost;
     return h('button', { type: 'button', class: 'crew open', title: r.desc, disabled: !id || cash < cost || x.rank !== null, onclick: () => { closeDialog(); send(id, { type: 'seat', ship: x.key, role: q.role }); } },
-      h('b', {}, r.name), h('span', {}, `付${cost} 領${r.pay}${q.role === 'porter' ? '＋股票' : ''}`));
+      h('b', {}, r.name), h('span', {}, `${cost} → ${r.pay}${q.role === 'porter' ? '＋股' : ''}`));
   }));
 }
 
@@ -487,34 +521,47 @@ function track(x) {
     h('i', { class: 'me', style: { left: at(x.pos), background: GOODS[x.good].color } }, x.pos));
 }
 
-function shipPanel(x) {
+const oddsTag = (x) => {
   const p = shown.weather && shown.settings.odds && x.rank === null ? Math.round(chance(shown, x.key) * 100) : null;
+  return p !== null && h('span', { class: `odds ${p >= 60 ? 'hi' : p < 35 ? 'lo' : ''}`, title: '進港機率' }, `${p}%`);
+};
+const stakeLine = (x) => x.stakes.length > 0 && h('p', { class: 'hint' }, '合股：', x.stakes.map((q) => `${nameOf(q.by)} ${money(q.amount)}×${q.mult}`).join('、'));
+const shipNote = (x) => (x.rank !== null ? `第 ${x.rank + 1} 名` : x.boost ? `下潮 ${x.boost > 0 ? '+' : '−'}${Math.abs(x.boost)}` : '');
+
+function shipPanel(x) {
   return h('div', { class: `shipbox ${x.rank !== null ? 'done' : ''}` },
-    h('button', { type: 'button', class: 'shiphead', onclick: () => showShip(x.key) }, goodDot(x.good), h('strong', {}, SHIPS[x.key].name),
-      h('span', { class: 'hint' }, x.rank !== null ? `第 ${x.rank + 1} 個進港` : [`還差 ${GOAL - x.pos} 格`, x.boost ? `・薑茶 +${x.boost}` : '']),
-      p !== null && h('span', { class: `odds ${p >= 60 ? 'hi' : p < 35 ? 'lo' : ''}`, title: '照目前位置算的進港機率' }, `${p}%`)),
-    x.rank === null && track(x),
-    seatButtons(x),
-    x.stakes.length > 0 && h('p', { class: 'hint' }, '合股：', x.stakes.map((q) => `${nameOf(q.by)} ${money(q.amount)}×${q.mult}`).join('、')));
+    h('button', { type: 'button', class: 'shiphead', onclick: () => showShip(x.key) }, goodDot(x.good), h('strong', {}, SHIPS[x.key].name), h('span', { class: 'hint' }, shipNote(x)), oddsTag(x)),
+    x.rank === null && track(x), seatButtons(x), stakeLine(x));
+}
+
+/** 手機：四艘船一眼看完，點一艘再選位子 */
+function shipPicker() {
+  const x = shown.ships.find((q) => q.key === pickedShip && q.rank === null) ?? shown.ships.find((q) => q.rank === null) ?? shown.ships[0];
+  return h('div', { class: 'picker' },
+    h('div', { class: 'minis' }, shown.ships.map((q) => h('button', { type: 'button', class: `mini ${q === x ? 'on' : ''} ${q.rank !== null ? 'done' : ''}`, 'aria-pressed': String(q === x), onclick: () => { pickedShip = q.key; renderAction(); } },
+      h('span', { class: 'shiphead' }, goodDot(q.good), h('strong', {}, SHIPS[q.key].name.replace('帆船', '').replace('駁船', '').replace('小', '')), oddsTag(q) || h('span', { class: 'hint odds' }, shipNote(q))),
+      q.rank === null && track(q),
+      h('span', { class: 'aboard' }, q.seats.filter((k) => k.by).map((k) => h('i', { style: { '--c': playerOf(shown, k.by).color } })))))),
+    seatButtons(x), stakeLine(x));
 }
 
 function postCard(key) {
   const id = myAct();
   const post = POSTS[key];
   const cost = shown.phase === 'act' ? postCost(shown, key) : post.cost;
-  const by = shown.posts[key].map((s) => playerOf(shown, s.by));
+  const by = (shown.posts[key] ?? []).map((s) => playerOf(shown, s.by));
   const open = postOpen(shown, key) && !(key === 'quiapo' && shown.landed);
   const cash = id ? playerOf(shown, id).cash : 0;
-  return h('button', { type: 'button', class: 'post', disabled: !id || !open || cash < cost, onclick: () => choosePost(id, key) },
-    h('strong', {}, post.name), h('span', { class: 'cost' }, cost ? `付 ${money(cost)}` : '免費上工'),
-    h('span', { class: 'desc' }, key === 'quiapo' && shown.tide ? `猜哪艘船最先進港，現在猜中領 ${money(quiapoPay(shown.tide))}。` : post.desc),
+  return h('button', { type: 'button', class: 'post', title: post.desc, disabled: !id || !open || cash < cost, onclick: () => choosePost(id, key) },
+    h('strong', {}, post.name.replace(/(瞭望台|燈塔|船塢|海關|猜船|商行|市集|碼頭)$/, '')), h('span', { class: 'cost' }, cost ? money(cost) : '免費'),
+    h('span', { class: 'desc' }, key === 'quiapo' && shown.tide ? `猜第一名 +${quiapoPay(shown.tide)}` : post.brief, BETS[key] && h('em', { class: BETS[key] === '押成功' ? 'win' : 'miss' }, BETS[key])),
     by.length > 0 && h('span', { class: 'by' }, by.map((p) => h('i', { style: { '--c': p.color } }, p.name))));
 }
 
 function choosePost(id, key) {
   closeDialog();
   const eaten = Object.keys(FOODS).filter((f) => !playerOf(shown, id).food.includes(f));
-  if (key === 'quiapo' || key === 'binondo' || (key === 'divisoria' && eaten.length > 1)) { picking = { kind: key, id, eaten }; renderAction(); } else send(id, { type: 'post', post: key });
+  if (key === 'quiapo' || key === 'binondo' || key === 'tug' || (key === 'divisoria' && eaten.length > 1)) { picking = { kind: key, id, eaten }; renderAction(); } else send(id, { type: 'post', post: key });
 }
 
 function marketRow(g) {
@@ -525,13 +572,20 @@ function marketRow(g) {
   const go = (type) => () => { closeDialog(); send(id, { type, good: g, n: lot }); };
   return h('div', { class: 'trade', style: { '--g': GOODS[g].color } },
     h('button', { type: 'button', class: 'tradehead', onclick: () => showGood(g) }, goodDot(g), h('strong', {}, GOODS[g].name), h('b', {}, money(price)), spark(shown.history[g], GOODS[g].color)),
-    h('span', { class: 'hint' }, `你有 ${me?.shares[g] ?? 0} 張・${ship ? SHIPS[ship.key].name + '載運' : '這季沒出航'}`),
+    h('span', { class: 'hint' }, `${me?.shares[g] ?? 0} 張・${ship ? GOODS[g].brief : '沒出航'}`),
     button(`買 ${money(price * lot)}`, go('buy'), 'small', { disabled: !id || me.cash < price * lot || left(shown, g) < lot }),
     button(`賣 ${money(price * lot)}`, go('sell'), 'small ghost', { disabled: !id || me.shares[g] < lot }));
 }
 
-const lotPicker = () => h('div', { class: 'row lots' }, h('span', { class: 'hint' }, '一次買賣'), Array.from({ length: LOT }, (_, k) => h('button', { type: 'button', class: `chip ${lot === k + 1 ? 'on' : ''}`, style: { '--g': '#6b3f26' }, 'aria-pressed': String(lot === k + 1), onclick: () => { lot = k + 1; renderAction(); } }, `${k + 1} 張`)),
-  h('span', { class: 'hint' }, '船進港就漲價、發股息'));
+const lotPicker = () => h('div', { class: 'row lots' }, Array.from({ length: LOT }, (_, k) => h('button', { type: 'button', class: `chip ${lot === k + 1 ? 'on' : ''}`, style: { '--g': '#6b3f26' }, 'aria-pressed': String(lot === k + 1), onclick: () => { lot = k + 1; renderAction(); } }, `${k + 1} 張`)));
+
+function loanRow() {
+  const id = myAct();
+  const me = focusPlayer();
+  return me && h('div', { class: 'row wrap' }, h('h3', {}, '借錢'), h('span', { class: 'hint' }, `${me.loans}／${LOAN.max} 筆・每季利息 ${LOAN.interest}`),
+      button(`借 ${money(LOAN.cash)}`, () => send(id, { type: 'loan' }), 'small', { disabled: !id || me.loans >= LOAN.max || Object.values(me.shares).reduce((a, b) => a + b, 0) <= me.loans }),
+      button(`還 ${money(LOAN.cash)}`, () => send(id, { type: 'repay' }), 'small ghost', { disabled: !id || !me.loans || me.cash < LOAN.cash }));
+}
 
 function investPanel() {
   const id = myAct();
@@ -540,7 +594,7 @@ function investPanel() {
     const mult = shown.weather ? oddsOf(shown, x.key) : 0;
     const had = x.stakes.find((q) => q.by === me?.id);
     return h('div', { class: 'stake' }, goodDot(x.good), h('strong', {}, SHIPS[x.key].name), h('span', { class: 'mult' }, had ? `已合股 ×${had.mult}` : mult ? `×${mult}` : '停收'),
-      !had && mult > 0 && STAKES.map((n) => button(`${money(n)}→${Math.round(n * mult)}`, () => send(id, { type: 'stake', ship: x.key, amount: n }), 'small', { disabled: !id || me.cash < n })));
+      !had && mult > 0 && STAKES.map((n) => button(`${n} → ${Math.round(n * mult)}`, () => send(id, { type: 'stake', ship: x.key, amount: n }), 'small', { disabled: !id || me.cash < n })));
   });
   const ventures = Object.entries(VENTURES).map(([v, it]) => {
     const o = ownerOf(shown, v);
@@ -548,80 +602,76 @@ function investPanel() {
     const ok = me && canVenture(shown, me.id, v);
     return h('button', { type: 'button', class: 'post', disabled: !id || !ok || me.cash < cost, onclick: () => send(id, { type: 'venture', venture: v }) },
       h('strong', {}, it.name), h('span', { class: 'cost' }, o && o !== me ? '' : o?.ventures[v] === 2 ? '已擴建' : `${o ? '擴建' : '買下'} ${money(cost)}`),
-      h('span', { class: 'desc' }, it.desc), o && h('span', { class: 'by' }, h('i', { style: { '--c': o.color } }, `${o.name}${o.ventures[v] === 2 ? '（收入加倍）' : ''}`)));
+      h('span', { class: 'desc' }, it.brief), o && h('span', { class: 'by' }, h('i', { style: { '--c': o.color } }, `${o.name}${o.ventures[v] === 2 ? ' ×2' : ''}`)));
   });
   return h('div', { class: 'stack' },
-    h('div', { class: 'invsec' }, h('h3', {}, '合股'), h('p', { class: 'hint' }, '船進港就拿回倍數獎金，沒進港全賠。每艘船一次。')),
+    h('div', { class: 'invsec' }, h('h3', {}, '合股'), h('p', { class: 'hint' }, '進港就贏，沒進港全賠')),
     h('div', { class: 'grid stakes' }, stakes),
-    h('div', { class: 'invsec' }, h('h3', {}, '產業'), h('p', { class: 'hint' }, '每季自動收錢，可擴建一次讓收入加倍，最多 3 間。')),
+    h('div', { class: 'invsec' }, h('h3', {}, '產業'), h('p', { class: 'hint' }, '每季收錢，最多 3 間')),
     h('div', { class: 'grid posts' }, ventures),
-    me && h('div', { class: 'row wrap' }, h('h3', {}, '借錢'), h('span', { class: 'hint' }, `已借 ${me.loans} 筆・每筆每季利息 ${money(LOAN.interest)}・不算一件事`),
-      button(`借 ${money(LOAN.cash)}`, () => send(id, { type: 'loan' }), 'small', { disabled: !id || me.loans >= LOAN.max }),
-      button(`還 ${money(LOAN.cash)}`, () => send(id, { type: 'repay' }), 'small ghost', { disabled: !id || !me.loans || me.cash < LOAN.cash })),
     h('div', { class: 'goals inpanel' }, h('h3', {}, '商會委託'), shown.goals.map(goalLine)));
 }
 
 /* ---------- 新手引導和軍師建議 ---------- */
 
 const TIPS = {
-  bid: '先搶「領航旗」：得標的人可以挑天氣，還能第一個做事。喊 1、2 塊試試就好，不搶也沒關係。',
-  weather: '挑一個對你有利的天氣。第一次玩可以選「豐收季」這類好懂的。',
-  ship: '最基本的賺錢方法：派人上船。右邊的百分比是進港機率，越高越保險。舵手最貴，也賺最多。',
-  post: '岸上工作不用靠某一艘船。覺得船都到不了，就去甲米地船塢，沒進港的船反而讓你賺錢。',
-  trade: '像買股票一樣：低買高賣，持有時還能領股息。貨船進港就漲，沒進港就跌。點股票名稱看它的個性。',
-  invest: '膽子大可以合股，倍率越高越難中。想穩穩賺就買產業，越早買收越多季。',
-  helm: '你是舵手，可以決定要不要重擲。會停在海盜面前，或差一點進港時，重擲最划算。',
-  raid: '被海盜攔下了！付錢最安全。迎戰打贏有戰利品，船上夥伴越多越容易贏。',
-  night: '船差一點就到了。下錨保證有小錢，闖夜潮成功就能照樣進港領全部工錢。',
+  bid: '得標的人挑天氣，並且先行動。',
+  weather: '挑對自己有利的天氣。',
+  ship: '選船、選位子。左邊付錢，右邊是進港後的工錢。',
+  post: '岸上工作不怕某一艘船沒進港。',
+  trade: '低買高賣。船進港，股票就漲。',
+  invest: '倍率越高越難中，產業比較穩。',
+  helm: '點數不好？可以重擲一次。',
+  raid: '付錢安全，迎戰有戰利品。',
+  night: '穩穩拿錢，還是賭一把？',
 };
 const readTips = () => { try { return JSON.parse(localStorage.getItem('wharf.tips')) ?? {}; } catch { return {}; } };
 function tip(key) {
   const seen = readTips();
   if (!TIPS[key] || seen[key] || seen.off) return null;
   const mark = (k) => { try { localStorage.setItem('wharf.tips', JSON.stringify({ ...readTips(), [k]: 1 })); } catch { /* 不存也沒關係 */ } renderAction(); };
-  return h('div', { class: 'tip' }, h('p', {}, h('b', {}, '新手提示　'), TIPS[key]),
-    h('div', { class: 'row' }, button('知道了', () => mark(key), 'small'), button('不用再教我', () => mark('off'), 'link')));
+  return h('div', { class: 'tip' }, h('p', {}, TIPS[key]), button('知道了', () => mark(key), 'small'));
 }
 
-function adviceText({ action: a, ev }) {
-  const pct = (k) => `${Math.round(chance(shown, k) * 100)}%`;
-  const good = ev === null ? '' : ev >= 6 ? '很划算，' : ev >= 3 ? '算划算，' : '收益不大但穩，';
+function adviceText({ action: a }) {
+  const pct = (k) => `進港 ${Math.round(chance(shown, k) * 100)}%`;
   switch (a.type) {
-    case 'bid': return `喊 ${money(a.amount)}。領航旗能先挑位置，但別花太多。`;
-    case 'pass': return '這次不搶，把錢留著做別的。';
-    case 'weather': return `選「${WEATHER[a.weather].name}」，對你手上的股票最有利。`;
-    case 'reroll': return '重擲，現在的點數不理想。';
-    case 'keep': return '照走，重擲未必更好。';
-    case 'toll': return '付保護費，現在打贏的機會不高。';
-    case 'fight': return `迎戰，勝率 ${Math.round(fightChance(shown, shown.raid[0].ship) * 100)}%，值得一拚。`;
-    case 'dare': return `闖！成功率 ${Math.round(dareChance(shown, shown.night[0].ship) * 100)}%，報酬大於風險。`;
-    case 'anchor': return '下錨，這次衝進去的機會太小。';
-    case 'seat': return `${good}去${SHIPS[a.ship].name}當${ROLES[a.role].name}，進港機率 ${pct(a.ship)}。`;
-    case 'post': return a.post === 'quiapo' ? `${good}去奎阿坡猜${SHIPS[a.ship].name}最先進港。` : a.post === 'binondo' ? `${good}去比農多用便宜價買 3 張${GOODS[a.good].name}股票。` : `${good}去${POSTS[a.post].name}。`;
-    case 'buy': return `${good}買 ${a.n} 張${GOODS[a.good].name}股票，之後看漲。`;
-    case 'sell': return `賣 ${a.n} 張${GOODS[a.good].name}股票，先獲利或避開下跌。`;
-    case 'stake': return `${good}拿 ${money(a.amount)} 合股${SHIPS[a.ship].name}，進港機率 ${pct(a.ship)}。`;
-    case 'venture': return `${good}投資${VENTURES[a.venture].name}，每季都能收錢。`;
-    case 'loan': return '借一筆錢周轉，手上現金太少會錯過機會。';
-    case 'repay': return '先還一筆錢，省下利息。';
-    case 'food': return `吃${FOODS[a.food].name}${a.ship ? `，請${SHIPS[a.ship].name}的船員喝` : ''}。${FOODS[a.food].desc}`;
-    default: return '打零工，穩穩拿 2 塊，等下一個機會。';
+    case 'bid': return `喊 ${money(a.amount)}`;
+    case 'pass': return '不搶，省錢';
+    case 'weather': return `選「${WEATHER[a.weather].name}」`;
+    case 'reroll': return '重擲';
+    case 'keep': return '照走';
+    case 'toll': return '付錢，勝率不高';
+    case 'fight': return '迎戰，值得拚';
+    case 'dare': return '闖！報酬大於風險';
+    case 'anchor': return '下錨，機會太小';
+    case 'seat': return `${SHIPS[a.ship].name}${ROLES[a.role].name}・${pct(a.ship)}`;
+    case 'post': if (a.post === 'tug') return `把${SHIPS[a.ship].name}${a.dir > 0 ? '往前拖 2 格' : '拖住 2 格'}`;
+      return `去${POSTS[a.post].name}${a.ship ? `猜${SHIPS[a.ship].name}` : a.good ? `買${GOODS[a.good].name}` : ''}`;
+    case 'buy': return `買 ${a.n} 張${GOODS[a.good].name}，看漲`;
+    case 'sell': return `賣 ${a.n} 張${GOODS[a.good].name}`;
+    case 'stake': return `合股${SHIPS[a.ship].name} ${money(a.amount)}・${pct(a.ship)}`;
+    case 'venture': return `買下${VENTURES[a.venture].name}，${VENTURES[a.venture].brief}`;
+    case 'loan': return '先借錢周轉';
+    case 'repay': return '還錢，省利息';
+    case 'food': return `吃${FOODS[a.food].name}，${FOODS[a.food].brief}`;
+    default: return '打零工，穩拿 2';
   }
 }
-const ask = (id) => button('軍師建議', () => { advice = { id, seq: session.seq, ...advise(shown, id) }; renderAction(); }, 'small ghost');
+const ask = (id) => button('建議', () => { advice = { id, seq: session.seq, ...advise(shown, id) }; renderAction(); }, 'small ghost');
 function adviceBar(id) {
   if (!advice || advice.id !== id || advice.seq !== session.seq) return ask(id);
-  return h('div', { class: 'tip advice' }, h('p', {}, h('b', {}, '軍師建議　'), adviceText(advice)), button('照做', () => send(id, advice.action), 'small red'));
+  return h('div', { class: 'tip advice' }, h('p', {}, adviceText(advice)), button('照做', () => send(id, advice.action), 'small red'));
 }
 
 function boardTabs() {
   const tabs = { ship: '上船', post: '岸上', trade: '股市', ...(shown.settings.invest ? { invest: '投資' } : {}) };
   if (!tabs[tab]) tab = 'ship';
   return [
-    h('div', { class: 'tabs', role: 'tablist' }, Object.entries(tabs).map(([k, name]) => h('button', { type: 'button', role: 'tab', 'aria-selected': String(tab === k), class: tab === k ? 'on' : '', onclick: () => { tab = k; renderAction(); } }, name))),
-    tab === 'ship' && h('div', { class: 'grid ships' }, shown.ships.map(shipPanel)),
-    tab === 'post' && h('div', { class: 'grid posts' }, Object.keys(POSTS).map(postCard)),
-    tab === 'trade' && [lotPicker(), h('div', { class: 'grid trades' }, Object.keys(GOODS).map(marketRow))],
+    h('div', { class: 'tabs', role: 'tablist' }, Object.entries(tabs).map(([k, name]) => h('button', { type: 'button', role: 'tab', 'aria-selected': String(tab === k), class: tab === k ? 'on' : '', onclick: () => { tab = k; renderAction(); } }, name)), myAct() && ask(myAct())),
+    tab === 'ship' && (compact ? shipPicker() : h('div', { class: 'grid ships' }, shown.ships.map(shipPanel))),
+    tab === 'post' && h('div', { class: 'grid posts' }, Object.keys(shown.posts).map(postCard)),
+    tab === 'trade' && [lotPicker(), h('div', { class: 'grid trades' }, Object.keys(GOODS).map(marketRow)), loanRow()],
     tab === 'invest' && investPanel(),
   ];
 }
@@ -632,11 +682,12 @@ function pickPanel(head) {
   const cancel = button('取消', () => { picking = null; renderAction(); }, 'ghost');
   const afloat = shown.ships.filter((x) => x.rank === null);
   const shipBtn = (x, a) => h('button', { type: 'button', class: 'choice', onclick: go({ ...a, ship: x.key }) }, goodDot(x.good), SHIPS[x.key].name, h('small', {}, `還差 ${GOAL - x.pos} 格`));
-  if (kind === 'quiapo') return [head('哪艘船會最先進港？'), h('div', { class: 'row wrap' }, afloat.map((x) => shipBtn(x, { type: 'post', post: 'quiapo' })), cancel)];
-  if (kind === 'salabat') return [head('薑茶要請哪艘船喝？'), h('p', { class: 'hint' }, '這艘船下次漲潮多走 2 格。'), h('div', { class: 'row wrap' }, afloat.map((x) => shipBtn(x, { type: 'food', food: 'salabat' })), cancel)];
+  if (kind === 'quiapo') return [head('誰會第一？'), h('div', { class: 'row wrap' }, afloat.map((x) => shipBtn(x, { type: 'post', post: 'quiapo' })), cancel)];
+  if (kind === 'tug') return [head('拖哪艘船？'), h('div', { class: 'tugs' }, afloat.map((x) => h('div', { class: 'row' }, goodDot(x.good), h('strong', { class: 'grow' }, SHIPS[x.key].name), button('−2', go({ type: 'post', post: 'tug', ship: x.key, dir: -1 }), 'ghost'), button('+2', go({ type: 'post', post: 'tug', ship: x.key, dir: 1 }), 'red')))), cancel];
+  if (kind === 'salabat') return [head('哪艘船 +2 格？'), h('div', { class: 'row wrap' }, afloat.map((x) => shipBtn(x, { type: 'food', food: 'salabat' })), cancel)];
   if (kind === 'binondo') {
     const { cash } = playerOf(shown, id);
-    return [head('要買哪種股票？一次 3 張'), h('div', { class: 'row wrap' }, Object.keys(GOODS).map((g) => {
+    return [head('買哪支？一次 3 張'), h('div', { class: 'row wrap' }, Object.keys(GOODS).map((g) => {
       const cost = Math.max(1, shown.prices[g] - 1) * LOT;
       return h('button', { type: 'button', class: 'choice', disabled: cash < cost || left(shown, g) < LOT, onclick: go({ type: 'post', post: 'binondo', good: g }) }, goodDot(g), GOODS[g].name, h('small', {}, `共 ${money(cost)}`));
     }), cancel)];
@@ -665,7 +716,7 @@ function renderAction() {
     const doing = { bid: '考慮要不要搶旗子', weather: '看天氣', act: '安排人手', helm: '決定要不要重擲', raid: '面對海盜', night: '考慮要不要闖夜潮' }[ph];
     const mineAuto = session.view.seats.some((x) => x.owner === session.cid && x.auto);
     fill(el, h('div', { class: 'panel' }, timer, head(`${doing}…`),
-      h('div', { class: 'row' }, button(peek ? '收起來' : '看船和碼頭', () => { peek = !peek; renderAction(); }, 'small ghost'),
+      h('div', { class: 'row' }, button(peek ? '收起' : '看牌桌', () => { peek = !peek; renderAction(); }, 'small ghost'),
         mineAuto && button('我回來了', () => session.view.seats.filter((x) => x.owner === session.cid && x.auto).forEach((x) => session.send({ t: 'auto', seat: x.id, on: false })), 'small red')),
       peek && boardTabs()));
     return;
@@ -676,47 +727,45 @@ function renderAction() {
   if (ph === 'bid') {
     const { high, by } = s.bid;
     const lastOne = s.bid.queue.length === 1;
-    body = [head(by ? `${nameOf(by)} 喊到 ${money(high)}` : '還沒有人喊價'),
-      h('p', { class: 'hint' }, `每人只喊一次${lastOne ? '，你是最後一位' : ''}。拿到領航旗可以從下面三種天氣選一種，這季也由你先行動。`),
+    body = [head(by ? `${nameOf(by)} 喊 ${money(high)}` : '搶領航旗'),
       h('div', { class: 'wxrow' }, s.forecasts.map((w) => weatherCard(w))),
       h('div', { class: 'row wrap' }, [1, 2, 3, 5].filter((n) => me.cash >= high + n && !(lastOne && n > 1)).map((n, k) => go(`喊 ${money(high + n)}`, { type: 'bid', amount: high + n }, k ? '' : 'red')), go('不搶', { type: 'pass' }, 'ghost'))];
   } else if (ph === 'weather') {
-    body = [head('選這個航季的天氣'), h('div', { class: 'cargoes' }, s.ships.map((x) => h('span', {}, goodDot(x.good), SHIPS[x.key].name)), h('span', { class: 'hint' }, `${homeGoods(s).map((g) => GOODS[g].name).join('、')}這季沒有船`)),
+    body = [head('選這個航季的天氣'), h('div', { class: 'cargoes' }, s.ships.map((x) => h('span', {}, goodDot(x.good), SHIPS[x.key].name)), null),
       h('div', { class: 'wxrow' }, s.forecasts.map((w) => weatherCard(w, { onclick: () => send(id, { type: 'weather', weather: w }) })))];
   } else if (ph === 'helm') {
     const { ship: key } = s.helm[0];
     const x = shipOf(s, key);
     const to = advance(s.weather, key, x.pos, s.rolls[key], x.boost);
     body = [head(`${SHIPS[key].name}擲出 ${s.rolls[key]}`),
-      h('p', { class: 'hint' }, to >= GOAL ? '這樣就能進港！' : `會到第 ${to} 格${s.pirate !== null && to >= s.pirate && to < s.pirate + PIRATE.reach ? '，正好碰上海盜' : ''}，離碼頭還有 ${GOAL - to} 格${s.tide === TIDES ? '，這是最後一次漲潮' : ''}。每個航季只能重擲一次。`),
+      h('p', { class: 'hint' }, to >= GOAL ? '進港！' : `到第 ${to} 格・還差 ${GOAL - to}${s.pirate !== null && to >= s.pirate && to < s.pirate + PIRATE.reach ? '・遇上海盜！' : ''}${s.tide === TIDES ? '・最後一潮' : ''}`),
       h('div', { class: 'row wrap' }, h('span', { class: 'faces' }, SHIPS[key].die.map((n) => h('i', { class: n === s.rolls[key] ? 'on' : '' }, String(n)))),
         go('照走', { type: 'keep' }, to >= GOAL ? 'red big' : 'big'), go('重擲', { type: 'reroll' }, to >= GOAL ? '' : 'red big'))];
   } else if (ph === 'raid') {
     const { ship: key } = s.raid[0];
-    const x = shipOf(s, key);
-    const n = x.seats.filter((q) => q.by).length;
     const win = Math.round(fightChance(s, key) * 100);
-    body = [head(`${SHIPS[key].name}被海盜攔下了！`),
-      h('p', { class: 'hint' }, `船上有 ${n} 位船員，擲骰加人數達到 ${PIRATE.need} 就贏。打贏你得 ${money(PIRATE.loot)}，其他船員各得 ${money(PIRATE.share)}。打輸賠 ${money(PIRATE.fine)}，船退 ${PIRATE.push} 格。`),
-      h('div', { class: 'row wrap center' }, go(`付保護費 ${money(PIRATE.toll)}`, { type: 'toll' }, 'big'), go(`迎戰（勝率 ${win}%）`, { type: 'fight' }, 'red big'))];
+    body = [head(`${SHIPS[key].name}遇上海盜！`),
+      h('p', { class: 'hint' }, `贏：+${raidStakes(s).loot}　輸：−${raidStakes(s).fine}，退 ${PIRATE.push} 格`),
+      h('div', { class: 'row wrap center' }, go(`付錢 −${raidStakes(s).toll}`, { type: 'toll' }, 'big'), go(`迎戰 ${win}%`, { type: 'fight' }, 'red big'))];
   } else if (ph === 'night') {
     const { ship: key } = s.night[0];
     const x = shipOf(s, key);
     const win = Math.round(dareChance(s, key) * 100);
-    body = [head(`${SHIPS[key].name}離碼頭只差 ${GOAL - x.pos} 格`),
-      h('p', { class: 'hint' }, `天黑了。下錨穩拿 ${money(NIGHT.anchor)}。闖夜潮再擲一次骰子：進港照領工錢、股票照漲。失敗賠 ${money(NIGHT.fine)}，${GOODS[x.good].name}股多跌 1。`),
-      h('div', { class: 'row wrap center' }, go(`下錨 +${money(NIGHT.anchor)}`, { type: 'anchor' }, 'big'), go(`闖夜潮（${win}%）`, { type: 'dare' }, 'red big'))];
+    body = [head(`${SHIPS[key].name}只差 ${GOAL - x.pos} 格`),
+      h('p', { class: 'hint' }, `闖：進港照領工錢　失敗：−${NIGHT.fine}`),
+      h('div', { class: 'row wrap center' }, go(`下錨 +${NIGHT.anchor}`, { type: 'anchor' }, 'big'), go(`闖！${win}%`, { type: 'dare' }, 'red big'))];
   } else if (picking) body = pickPanel(head);
   else {
-    const foods = me.food.map((f) => h('button', { type: 'button', class: 'food', title: FOODS[f].desc, disabled: s.ate, onclick: () => showFood(id, f) }, h('img', { src: FOOD_ART[f], alt: '' }), FOODS[f].name));
-    body = [h('div', { class: 'acthead' }, head([s.extra ? '還能做兩件事' : '做一件事', s.free ? '，這次免費' : '']),
+    const foods = me.food.map((f) => h('button', { type: 'button', class: 'food', title: FOODS[f].desc, disabled: s.ate, onclick: () => showFood(id, f) }, h('img', { src: FOOD_ART[f], alt: '' }), h('span', {}, FOODS[f].name)));
+    body = [h('div', { class: 'acthead' }, head([s.extra ? '選兩件事' : '選一件事', s.free ? '・免費' : '']),
       h('div', { class: 'row' }, foods, go(`打零工 +${money(ODD_PAY)}`, { type: 'odd' }, 'small'))), boardTabs()];
   }
   if (!picking) {
-    const bar = h('div', { class: 'helpbar' }, tip(ph === 'act' ? tab : ph), adviceBar(id));
-    body.splice(1, 0, bar);
+    const bar = h('div', { class: 'helpbar' }, tip(ph === 'act' ? tab : ph), ph === 'act' && !(advice?.id === id && advice.seq === session.seq) ? null : adviceBar(id));
+    if (bar.childElementCount) body.splice(1, 0, bar);
   }
   fill(el, h('div', { class: `panel mine ph-${ph}` }, timer, body));
+  if (compact) layout();
 }
 
 setInterval(() => {
@@ -753,7 +802,7 @@ function showShip(key) {
 
 function showPost(key) {
   const p = POSTS[key];
-  dialog(h('div', { class: 'stack' }, h('h2', {}, p.name), h('p', { class: 'note' }, p.note), postCard(key)));
+  dialog(h('div', { class: 'stack' }, h('h2', {}, p.name), h('p', {}, p.desc), postCard(key), h('p', { class: 'note' }, p.note)));
 }
 
 function showGood(g) {
@@ -796,7 +845,6 @@ function showResult() {
   const { winners } = s.over;
   dialog(h('div', { class: 'stack result' },
     h('h2', {}, `${winners.map(nameOf).join('、')} 獲勝！`),
-    h('p', { class: 'hint center' }, '總資產＝現金＋股票市值＋大股東獎金＋產業殘值－借款'),
     h('ol', {}, ranking(s).map((r) => {
       const p = playerOf(s, r.id);
       return h('li', { class: winners.includes(p.id) ? 'on' : '', style: { '--c': p.color } }, pic(p.token), h('span', { class: 'who' }, p.name, h('em', { class: 'title' }, titleOf(s, p.id)), h('small', {}, `現金 ${r.cash}・股票 ${r.goods + r.bonus}${r.estate ? `・產業 ${r.estate}` : ''}${r.debt ? `・借款 -${r.debt}` : ''}`)), h('b', {}, money(r.total)));
@@ -808,7 +856,9 @@ function showResult() {
 function showRules() {
   dialog(h('div', { class: 'stack prose' },
     h('h2', {}, '怎麼玩'),
-    h('div', { class: 'row' }, button('重新打開新手提示', () => { try { localStorage.removeItem('wharf.tips'); } catch { /* 沒存過 */ } toast('遊戲中會再一步步提示你'); if (shown) renderAction(); }, 'small')),
+    h('div', { class: 'row' }, button('重看提示', () => { try { localStorage.removeItem('wharf.tips'); } catch { /* 沒存過 */ } toast('遊戲中會再一步步提示你'); if (shown) renderAction(); }, 'small')),
+    h('ol', { class: 'steps' }, h('li', {}, h('b', {}, '搶旗'), '得標的人挑天氣、先行動'), h('li', {}, h('b', {}, '選一件事'), '上船、上岸或買股票'), h('li', {}, h('b', {}, '漲潮'), '船擲骰前進，小心海盜'), h('li', {}, h('b', {}, '三次漲潮後'), '進港的船發工錢，股票漲'), h('li', {}, h('b', {}, '最後'), '錢加股票最多的人贏')),
+    h('details', {}, h('summary', {}, '完整規則'),
     h('p', {}, '每個航季有四艘船載著不同的貨，從馬尼拉灣口出發，要在三次漲潮內開進帕西格河，抵達比農多碼頭。你靠買股票、船員工錢、岸上工作和投資賺錢，最後總資產最高的人獲勝。'),
     h('h3', {}, '一個航季'),
     h('ol', {},
@@ -818,13 +868,13 @@ function showRules() {
       h('li', {}, h('b', {}, '結算：'), '三次漲潮後，照進港順序，股價漲 3、2、1、1。沒進港跌 2，沒有船載的貨漲 1。有些股票個性不同，漲跌會多一點或少一點。')),
     h('h3', {}, '股票'),
     h('p', {}, `六種貨各有一支股票，一次可以買賣 1 到 ${LOT} 張。貨船進港時，每張股票馬上發股息。`),
+    h('p', {}, '缺錢可以拿股票抵押借錢：', `一筆 ${LOAN.cash}，每季利息 ${LOAN.interest}，最多 ${LOAN.max} 筆，計分時扣掉。每筆要抵押 1 張股票，還錢前不能賣。`),
     h('ul', {}, Object.values(GOODS).map((g) => h('li', {}, h('b', {}, g.name), `：${g.trait}`))),
     h('h3', {}, '海盜'),
-    h('p', {}, '海盜守住紅圈裡的兩格。漲潮後停在那裡的船會被攔下，船上職位最高的人選擇付保護費或迎戰。船員越多勝率越高。'),
-    h('h3', {}, '投資（標準和長途玩法）'),
+    h('p', {}, '第二次漲潮開始，海盜守住紅圈裡的兩格。漲潮後停在那裡的船會被攔下，船上職位最高的人選擇付保護費或迎戰。船員越多勝率越高。每次漲潮，海盜要的錢和戰利品都會變多。'),
+    h('h3', {}, '進階玩法'),
     h('ul', {}, h('li', {}, h('b', {}, '合股：'), '出錢投資一艘船，倍率在投資當下鎖定，進港拿回倍數獎金，沒進港全賠。'),
       h('li', {}, h('b', {}, '產業：'), '每間全場只有一間，每季收錢。擴建後收入加倍，結束時拿回一半成本。'),
-      h('li', {}, h('b', {}, '借錢：'), `一筆 ${LOAN.cash}，每季利息 ${LOAN.interest}，最多 ${LOAN.max} 筆，計分時扣掉。`),
       h('li', {}, h('b', {}, '夜潮：'), `三次漲潮後，離碼頭 ${NIGHT.reach} 格內的船可以再冒險擲一次，或下錨拿 ${NIGHT.anchor}。`),
       h('li', {}, h('b', {}, '商會委託：'), '每局四項，第一個達成的人拿獎金。')),
     h('h3', {}, '船員'),
@@ -840,7 +890,7 @@ function showRules() {
     h('h3', {}, '最後計分'),
     h('p', {}, `現金加上股票市值。每種股票持有最多的人再領 ${MAJORITY}，平手就平分。每種股票只有 ${SUPPLY} 張。`),
     h('h3', {}, '一起玩'),
-    h('p', {}, '點海灣裡的船和建築可以看說明，也能直接派人過去。按右上角的麥克風就能講話，快捷鍵是 M。斷線的人回到同一個網址就能接著玩，離線時由電腦代打；房主離線時，其他人可以接手主持。')), { wide: true });
+    h('p', {}, '點海灣裡的船和建築可以看說明，也能直接派人過去。按右上角的麥克風就能講話，快捷鍵是 M。斷線的人回到同一個網址就能接著玩，離線時由電腦代打；房主離線時，其他人可以接手主持。'))), { wide: true });
 }
 
 function showBook() {
@@ -865,12 +915,22 @@ function renderBar() {
   fill($('bar'),
     voice && session?.online && at !== 'home' && h('button', { type: 'button', id: 'mic', class: `mic ${voice.micOn ? 'on' : ''}`, 'aria-pressed': String(voice.micOn), title: '快捷鍵 M', onclick: toggleMic }, icon(voice.micOn ? 'mic' : 'micoff'), h('span', {}, voice.micOn ? '說話中' : '開麥克風')),
     at === 'game' && ib('chat', '紀錄和聊天', toggleSide, 'sidebtn', unread ? h('b', { class: 'badge' }, String(Math.min(unread, 99))) : []),
-    at === 'game' && ib('camera', '鏡頭回到原位', () => scene.reframe(), 'opt'),
+    at === 'game' && compact && ib('menu', '選單', showMenu),
+    ...(at === 'game' && compact ? [] : [at === 'game' && ib('camera', '鏡頭回到原位', () => scene.reframe(), 'opt'),
     ib('music', isMusicOn() ? '關閉音樂' : '打開音樂', () => { setMusic(!isMusicOn()); renderBar(); }, isMusicOn() ? 'on opt' : 'opt'),
     ib('book', '馬尼拉小百科', showBook, 'opt'),
     ib(isMuted() ? 'mute' : 'sound', isMuted() ? '打開音效' : '關閉音效', () => { setMuted(!isMuted()); renderBar(); }),
     ib('help', '怎麼玩', showRules),
-    at === 'game' && ib('exit', '離開', leaveMenu));
+    at === 'game' && ib('exit', '離開', leaveMenu)]));
+}
+
+function showMenu() {
+  const it = (ic, text, fn) => button([icon(ic), text], () => { closeDialog(); fn(); }, 'ghost');
+  dialog(h('div', { class: 'stack menu' }, h('h2', {}, '選單'),
+    it('help', '怎麼玩', showRules), it('book', '小百科', showBook),
+    it('music', isMusicOn() ? '關音樂' : '開音樂', () => setMusic(!isMusicOn())),
+    it(isMuted() ? 'mute' : 'sound', isMuted() ? '開音效' : '關音效', () => setMuted(!isMuted())),
+    it('camera', '鏡頭歸位', () => scene.reframe()), it('exit', '離開', leaveMenu)));
 }
 
 function leaveMenu() {
@@ -982,6 +1042,7 @@ async function boot() {
   }
   scene.onPick = (p) => {
     if (!shown || document.body.dataset.screen !== 'game') return;
+    if (p.ship && compact && myAct()) { pickedShip = p.ship; tab = 'ship'; picking = null; renderAction(); return; }
     if (p.ship) showShip(p.ship); else if (p.pirate) showPirate(); else showPost(p.post);
   };
   renderHome();

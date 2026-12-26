@@ -201,13 +201,13 @@ test('產業：買下、擴建、季末收入；借款有利息，計分要扣�
   assert.throws(() => act(s, id, { type: 'loan' }), RuleError);
   act(s, id, { type: 'repay' });
   act(s, id, { type: 'venture', venture: 'inn' });
-  assert.equal(p.cash, 44);
+  assert.equal(p.cash, 42);
   assert.throws(() => act(s, actor(s), { type: 'venture', venture: 'inn' }), RuleError);
   act(s, actor(s), { type: 'odd' }, () => 0);
   act(s, id, { type: 'venture', venture: 'inn' });
   assert.equal(p.ventures.inn, 2);
   assert.equal(score(s, id).estate, 9);
-  assert.equal(score(s, id).debt, 12);
+  assert.equal(score(s, id).debt, 10);
   const ev = [];
   while (s.round === 1) ev.push(...idle(s, () => 0));
   assert.equal(ev.find((e) => e.why === 'inn').amount, 6);
@@ -242,9 +242,9 @@ test('夜潮：下錨拿小錢，闖過了照樣進港，失敗賠錢又跌價',
   assert.equal(playerOf(s, id).cash, cash + 3);
 });
 
-test('入門玩法不能投資', () => {
+test('標準玩法沒有合股和產業', () => {
   const s = toAct(game(3, 2, MODES.quick.settings));
-  for (const a of [{ type: 'loan' }, { type: 'venture', venture: 'inn' }, { type: 'stake', ship: 'paraw', amount: 4 }]) assert.throws(() => act(s, actor(s), a), RuleError);
+  for (const a of [{ type: 'venture', venture: 'inn' }, { type: 'stake', ship: 'paraw', amount: 4 }]) assert.throws(() => act(s, actor(s), a), RuleError);
 });
 
 test('海盜：付錢、打贏、打輸，沒有舵手就被趕回去', () => {
@@ -264,16 +264,21 @@ test('海盜：付錢、打贏、打輸，沒有舵手就被趕回去', () => {
   };
   let { s, id, cash } = setup();
   act(s, id, { type: 'toll' });
-  assert.equal(playerOf(s, id).cash, cash - 3);
+  assert.equal(playerOf(s, id).cash, cash - 2);
   assert.equal(shipOf(s, 'steamer').pos, 5);
   ({ s, id, cash } = setup());
   act(s, id, { type: 'fight' }, () => 0.99);
-  assert.equal(playerOf(s, id).cash, cash + 6);
+  assert.equal(playerOf(s, id).cash, cash + 5);
   ({ s, id, cash } = setup());
   act(s, id, { type: 'fight' }, () => 0);
-  assert.equal(playerOf(s, id).cash, cash - 3);
+  assert.equal(playerOf(s, id).cash, cash - 2);
   assert.equal(shipOf(s, 'steamer').pos, 2);
   assert.equal(s.tide, 2);
+  // 第三次漲潮的海盜最兇
+  ({ s, id, cash } = setup());
+  s.tide = 3;
+  act(s, id, { type: 'fight' }, () => 0.99);
+  assert.equal(playerOf(s, id).cash, cash + 11);
 });
 
 test('股票：一次最多三張，進港發股息，留下走勢', () => {
@@ -298,4 +303,32 @@ test('軍師建議永遠是合法動作', () => {
   const rng = seeded(5);
   const s = newGame({ players: players(3), settings: MODES.classic.settings }, rng);
   for (let k = 0; k < 60 && !s.over; k++) { const id = actor(s); act(s, id, advise(s, id).action, rng); }
+});
+
+test('拖船、保險、海盜灣和股票抵押', () => {
+  const s = newGame({ players: players(2), settings: MODES.quick.settings }, seeded(4));
+  assert.ok(!Object.hasOwn(s.posts, 'corregidor'));
+  toAct(s);
+  assert.equal(s.pirate, null); // 第一次漲潮沒有海盜
+  const id = actor(s);
+  const p = playerOf(s, id);
+  p.cash = 40;
+  assert.throws(() => act(structuredClone(s), id, { type: 'post', post: 'cove' }), RuleError);
+  assert.throws(() => act(structuredClone(s), id, { type: 'post', post: 'tug', ship: 'paraw', dir: 5 }), RuleError);
+  const t = structuredClone(s);
+  act(t, id, { type: 'post', post: 'tug', ship: 'paraw', dir: -1 });
+  assert.equal(shipOf(t, 'paraw').boost, -2);
+  // 抵押中的股票不能賣
+  p.shares = Object.fromEntries(Object.keys(GOODS).map((g) => [g, g === 'silk' ? 1 : 0]));
+  act(s, id, { type: 'loan' });
+  assert.throws(() => act(s, id, { type: 'loan' }), RuleError);
+  assert.throws(() => act(s, id, { type: 'sell', good: 'silk', n: 1 }), RuleError);
+  act(s, id, { type: 'repay' });
+  // 保險：自己有派人的船沒進港才賠
+  act(s, id, { type: 'food', food: 'taho' });
+  act(s, id, { type: 'seat', ship: 'paraw', role: 'sailor' });
+  act(s, id, { type: 'post', post: 'cover' });
+  const ev = [];
+  while (s.round === 1) { s.ships.forEach((x) => { if (x.rank === null) x.pos = 0; }); ev.push(...act(s, actor(s), s.phase === 'helm' ? { type: 'keep' } : s.phase === 'raid' ? { type: 'toll' } : { type: 'odd' }, () => 0)); if (ev.length > 400) break; }
+  assert.equal(ev.find((e) => e.why === 'cover').amount, 7);
 });

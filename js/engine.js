@@ -2,7 +2,7 @@
 
 import {
   GOAL, BAR, TIDES, PRICE, SUPPLY, RISE, ODD_PAY, MAJORITY, GOODS, SHIPS, SHIP_KEYS, ROLES, RANK_BONUS, WEATHER, POSTS, FOODS,
-  STAKES, LOAN, NIGHT, VENTURES, VENTURE_MAX, GOALS, PIRATE, LOT,
+  STAKES, LOAN, NIGHT, VENTURES, VENTURE_MAX, GOALS, PIRATE, LOT, EXTRA_POSTS,
 } from './data.js';
 
 export class RuleError extends Error {}
@@ -49,7 +49,7 @@ export const fightChance = (s, key) => Math.min(1, Math.max(0, (7 - PIRATE.need 
 export const riseOf = (weather, good, rank) => Math.max(1, RISE[rank] + GOODS[good].up + (WEATHER[weather]?.rise ?? 0));
 export const fallOf = (good, aground) => 2 + GOODS[good].down + (aground ? 1 : 0);
 export const freeSeat = (ship, role) => ship.seats.find((x) => x.role === role && !x.by);
-export const postOpen = (s, post) => s.posts[post].length < POSTS[post].slots;
+export const postOpen = (s, post) => has(s.posts, post) && s.posts[post].length < POSTS[post].slots && s.tide >= (POSTS[post].from ?? 1);
 export const quiapoPay = (tide) => POSTS.quiapo.pays[tide - 1];
 
 /** 一艘船擲出 roll 之後會到哪裡。回傳值可以超過 GOAL，用來比誰先到 */
@@ -151,6 +151,12 @@ const around = (s, from) => {
   return [...ids.slice(i), ...ids.slice(0, i)];
 };
 
+/** 海盜一潮比一潮兇：保護費、戰利品和罰金都會變大 */
+export function raidStakes(s) {
+  const k = Math.min(TIDES, Math.max(1, s.tide)) - 1;
+  return { toll: PIRATE.toll[k], loot: PIRATE.loot[k], fine: PIRATE.fine[k] };
+}
+
 function startRound(s, rng) {
   s.round++;
   s.tide = 0;
@@ -167,7 +173,7 @@ function startRound(s, rng) {
     key, good: cargo[i], pos: SHIPS[key].start, rank: null, stakes: [], aground: false, boost: 0, rerolled: false,
     seats: [{ role: 'helm', by: null }, ...Array.from({ length: sailors }, () => ({ role: 'sailor', by: null })), { role: 'porter', by: null }],
   }));
-  s.posts = Object.fromEntries(Object.keys(POSTS).map((k) => [k, []]));
+  s.posts = Object.fromEntries(Object.keys(POSTS).filter((k) => s.settings.invest || !EXTRA_POSTS.includes(k)).map((k) => [k, []]));
   s.forecasts = shuffle(Object.keys(WEATHER), rng).slice(0, 3);
   s.phase = 'bid';
   const [last, ...rest] = around(s, s.first);
@@ -285,9 +291,9 @@ function step(s, id, a, rng) {
     const gain = gainer(s, ev);
     need(a.type === 'toll' || a.type === 'fight', '付保護費還是迎戰？');
     if (a.type === 'toll') {
-      pay(Math.min(p.cash, PIRATE.toll));
+      pay(Math.min(p.cash, raidStakes(s).toll));
       s.raid.shift();
-      ev.push({ t: 'toll', id, ship: key, amount: PIRATE.toll });
+      ev.push({ t: 'toll', id, ship: key, amount: raidStakes(s).toll });
     } else {
       s.raid.shift();
       const n = 1 + Math.floor(rng() * 6);
@@ -295,13 +301,13 @@ function step(s, id, a, rng) {
       const ok = n + crew.length >= PIRATE.need;
       ev.push({ t: 'fight', id, ship: key, n, crew: crew.length, ok });
       if (ok) {
-        gain(id, PIRATE.loot, 'loot', { ship: key });
+        gain(id, raidStakes(s).loot, 'loot', { ship: key });
         crew.slice(1).forEach((x) => gain(x.by, PIRATE.share, 'loot', { ship: key }));
         p.stats.won++;
         s.pirate = null;
         s.raid = []; // 海盜被打跑，其他船也得救
       } else {
-        const fine = Math.min(p.cash, PIRATE.fine);
+        const fine = Math.min(p.cash, raidStakes(s).fine);
         const from = ship.pos;
         p.cash -= fine;
         ship.pos = Math.max(0, from - PIRATE.push);
@@ -341,7 +347,8 @@ function step(s, id, a, rng) {
 
   switch (a.type) {
     case 'loan':
-      need(s.settings.invest && p.loans < LOAN.max, `最多借 ${LOAN.max} 筆`);
+      need(p.loans < LOAN.max, `最多借 ${LOAN.max} 筆`);
+      need(sum(Object.values(p.shares)) > p.loans, '要有股票才能抵押');
       p.loans++;
       p.cash += LOAN.cash;
       ev.push({ t: 'loan', id, amount: LOAN.cash });
@@ -400,7 +407,9 @@ function step(s, id, a, rng) {
     }
     case 'post': {
       need(has(POSTS, a.post), '沒有這個地方');
+      need(has(s.posts, a.post) && s.tide >= (POSTS[a.post].from ?? 1), '這裡現在還沒開放');
       need(postOpen(s, a.post), '這裡已經有人了');
+      need(a.post !== 'cover' || !s.posts.cover.some((x) => x.by === id), '你已經買過保險了');
       const spot = { by: id };
       let cost = postCost(s, a.post);
       const e = { t: 'post', id, post: a.post };
@@ -410,6 +419,11 @@ function step(s, id, a, rng) {
         Object.assign(spot, { ship: a.ship, tide: s.tide });
         e.ship = a.ship;
       }
+      if (a.post === 'tug') {
+        need(has(SHIPS, a.ship) && shipOf(s, a.ship).rank === null, '請選一艘還在路上的船');
+        need(a.dir === 1 || a.dir === -1, '要往前拖還是往後拖？');
+        Object.assign(e, { ship: a.ship, dir: a.dir });
+      }
       if (a.post === 'binondo') {
         need(has(GOODS, a.good), '請選一種貨');
         need(left(s, a.good) >= LOT, `這支股票不夠 ${LOT} 張`);
@@ -418,6 +432,7 @@ function step(s, id, a, rng) {
       }
       pay(cost);
       if (a.post === 'binondo') p.shares[a.good] += LOT;
+      if (a.post === 'tug') shipOf(s, a.ship).boost += 2 * a.dir;
       if (a.post === 'divisoria') {
         const eaten = Object.keys(FOODS).filter((f) => !p.food.includes(f));
         if (eaten.length) {
@@ -446,6 +461,7 @@ function step(s, id, a, rng) {
       const n = a.n ?? 1;
       need(has(GOODS, a.good) && Number.isInteger(n) && n >= 1 && n <= LOT, `一次賣 1 到 ${LOT} 張`);
       need(p.shares[a.good] >= n, '你沒有這麼多張');
+      need(sum(Object.values(p.shares)) - n >= p.loans, '抵押中的股票不能賣，先還錢');
       p.shares[a.good] -= n;
       p.cash += s.prices[a.good] * n;
       ev.push({ t: 'sell', id, good: a.good, n, gain: s.prices[a.good] * n });
@@ -489,7 +505,7 @@ function startTide(s, ev, rng) {
   s.extra = false;
   s.ate = false;
   // 颱風天海盜不出海
-  s.pirate = s.settings.pirates && !WEATHER[s.weather].storm ? PIRATE.from + Math.floor(rng() * (PIRATE.to - PIRATE.from + 1)) : null;
+  s.pirate = s.settings.pirates && s.tide > 1 && !WEATHER[s.weather].storm ? PIRATE.from + Math.floor(rng() * (PIRATE.to - PIRATE.from + 1)) : null;
   ev.push({ t: 'tide', tide: s.tide, pirate: s.pirate });
 }
 
@@ -525,6 +541,7 @@ function sail(s, ev, rng) {
   if (back.length) ev.push({ t: 'storm', moves: back });
   // 剛好停在海盜那格的船會被攔下；空船只能被趕回去
   const caught = s.pirate === null ? [] : s.ships.filter((x) => x.rank === null && inReach(s, x.pos));
+  for (const spot of s.posts.cove) gain(spot.by, caught.length * 4, 'cove');
   for (const x of caught.filter((q) => !captain(q))) {
     const from = x.pos;
     x.pos = Math.max(0, from - PIRATE.drift);
@@ -541,7 +558,7 @@ function sail(s, ev, rng) {
 function dusk(s, ev, rng) {
   const gain = gainer(s, ev);
   const bay = s.ships.filter((x) => x.pos < BAR).length;
-  for (const spot of s.posts.corregidor) gain(spot.by, bay * 2, 'corregidor');
+  for (const spot of s.posts.corregidor ?? []) gain(spot.by, bay * 2, 'corregidor');
 
   if (s.tide < TIDES) { startTide(s, ev, rng); return; }
   if (s.settings.invest) s.night = s.ships.filter((x) => x.rank === null && captain(x) && x.pos >= GOAL - NIGHT.reach).map((x) => ({ ship: x.key, by: captain(x) }));
@@ -585,6 +602,7 @@ function settle(s, ev, rng, gain) {
   const late = s.ships.filter((x) => x.rank === null);
   if (late.length) ev.push({ t: 'late', ships: late.map((x) => x.key) });
   for (const spot of s.posts.cavite) gain(spot.by, late.length * 5, 'cavite');
+  for (const { by } of s.posts.cover) gain(by, late.filter((x) => x.seats.some((q) => q.by === by)).length * 7, 'cover');
   earn(s, 'inn', 3, gain);
   earn(s, 'yard', late.length * 2, gain);
   const banker = ownerOf(s, 'bank');
