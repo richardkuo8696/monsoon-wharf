@@ -21,7 +21,7 @@
 
 ## 連線方式
 
-房主開房間後，把網址或 5 碼房號傳給朋友。遊戲用 PeerJS 直接連線，由房主的瀏覽器當裁判，房主要保持網頁開著。邀請網址是 `https://richardkuo8696.github.io/monsoon-wharf/#房號`。
+房主開房間後，把網址或 4 位數房號傳給朋友。遊戲用 PeerJS 直接連線，由房主的瀏覽器當裁判，房主要保持網頁開著。邀請網址是 `https://richardkuo8696.github.io/monsoon-wharf/#房號`。
 
 ## 開發
 

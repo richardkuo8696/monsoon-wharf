@@ -114,10 +114,9 @@ input.code::placeholder { letter-spacing: 0; font-weight: 400; }
 .tag { color: var(--ink-soft); font-size: 13px; white-space: nowrap; }
 .rules summary { cursor: pointer; font-weight: 500; padding: 4px 0; }
 .rules .grid2 { margin-top: 8px; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); }
-.startrow { position: sticky; z-index: 2; bottom: 0; display: grid; justify-items: center; padding: 6px 0; pointer-events: none; }
-.startrow > * { pointer-events: auto; }
-.startrow .play { width: 128px; }
-.startrow .play:disabled { opacity: .35; animation: none; }
+.startrow { position: sticky; z-index: 2; bottom: calc(-24px - var(--safe-b)); display: grid; justify-items: center; margin: 0 -4px; padding: 10px 0 14px; background: linear-gradient(transparent, var(--ticket) 10px); }
+.startrow .kidbtn.play { width: 104px; }
+.startrow .kidbtn.play:disabled { opacity: .35; animation: none; }
 .addbtn { display: flex; align-items: center; gap: 4px; height: 56px; padding: 0 14px; border: 0; border-radius: 16px; background: #2f74d0; color: #fff; font-size: 24px; }
 .addbtn img { width: 36px; height: 36px; }
 .addbtn:disabled { opacity: .4; }
@@ -332,4 +331,10 @@ summary { cursor: pointer; padding: 10px 0; font-weight: 700; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+}
+
+/* 手機上輸入框的字要有 16px，不然 iPhone 一點就會自動放大整個畫面 */
+@media (pointer: coarse) {
+  input, select { font-size: max(16px, 1em); }
+  .seat input { height: 42px; font-size: 16px; }
 }

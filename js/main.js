@@ -4,7 +4,7 @@ import {
   GOODS, SHIPS, ROLES, POSTS, WEATHER, FOODS, TOKENS, MAX_PLAYERS, BAR, RANK_BONUS, SUPPLY, MAJORITY, LOAN, NIGHT, VENTURES, PIRATE_NOTE, LOT,
 } from './data.js';
 import { actor, playerOf, shipOf, quiapoPay, chance, ranking, score, majority, titleOf } from './engine.js';
-import { Session, lastSession, cleanCode } from './session.js';
+import { Session, lastSession, cleanCode, invitedCode } from './session.js';
 import { Voice } from './voice.js';
 import { HarborScene } from './scene.js';
 import { TOKEN_ART, FOOD_ART, ART } from './art.js';
@@ -106,11 +106,11 @@ function renderHome() {
   screen('home');
   scene?.sync(null);
   renderBar();
-  const invited = cleanCode(location.hash.slice(1));
+  const invited = invitedCode(location.hash);
   const last = lastSession();
   const name = h('input', { type: 'text', id: 'name', maxlength: 10, value: savedName(), placeholder: '你的名字', 'aria-label': '你的名字', 'data-key': 'name' });
-  const code = h('input', { type: 'text', id: 'code', maxlength: 5, value: invited, placeholder: '房號', class: 'code', 'aria-label': '房號', autocapitalize: 'characters', autocomplete: 'off' });
-  code.addEventListener('input', () => { code.value = cleanCode(code.value); });
+  const code = h('input', { type: 'text', id: 'code', inputmode: 'numeric', maxlength: 4, value: invited, placeholder: '4 位數房號', class: 'code', 'aria-label': '4 位數房號', autocomplete: 'off' });
+  code.addEventListener('input', () => { code.value = cleanCode(code.value); if (code.value.length === 4) join(); });
   const go = (kind, opt = {}) => {
     const n = name.value.trim() || '船客';
     try { localStorage.setItem('wharf.name', name.value.trim()); } catch { /* 不存也沒關係 */ }
@@ -119,7 +119,7 @@ function renderHome() {
   /** 一鍵開始：不用填名字，兩位電腦陪玩 */
   const play = async () => { if (await go('local')) { for (let i = 0; i < 2; i++) session.send({ t: 'addbot' }); session.send({ t: 'start' }); } };
   const join = () => {
-    if (code.value.length !== 5) { toast('房號是 5 個英文或數字', true); code.focus(); return; }
+    if (code.value.length !== 4) { toast('房號是 4 位數字', true); code.focus(); return; }
     closeDialog();
     go('guest', { code: code.value });
   };
@@ -800,7 +800,7 @@ async function boot() {
   renderHome();
   speakingLoop();
   const last = lastSession();
-  const invited = cleanCode(location.hash.slice(1));
+  const invited = invitedCode(location.hash);
   if (last?.sameTab && (!invited || invited === last.code)) resume(last);
 }
 addEventListener('hashchange', () => { if (!session) renderHome(); });
